@@ -1,0 +1,135 @@
+name: Release
+
+# A tag v1.2.3 builds cloudeck for macOS and Linux, publishes a GitHub release with the archives, writes the
+# Homebrew formula to Formula/cloudeck.rb on main and checks that `brew install` works with it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          # the oldest supported Ubuntu, so the binaries need an older glibc
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Pack
+        shell: bash
+        run: |
+          name="cloudeck-${GITHUB_REF_NAME#v}-${{ matrix.target }}"
+          mkdir dist
+          cp "target/${{ matrix.target }}/release/cloudeck" README.md LICENSE-MIT LICENSE-APACHE dist/
+          tar -czf "$name.tar.gz" -C dist .
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: cloudeck-*.tar.gz*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "cloudeck $GITHUB_REF_NAME" --generate-notes
+      - name: Write the formula
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sum() { cut -d ' ' -f 1 "dist/cloudeck-$version-$1.tar.gz.sha256"; }
+          url() { echo "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/cloudeck-$version-$1.tar.gz"; }
+          mkdir -p Formula
+          cat > Formula/cloudeck.rb <<EOF
+          # Written by .github/workflows/release.yml for every release; changes here are overwritten.
+          class Cloudeck < Formula
+            desc "Terminal UI for AWS in the style of k9s"
+            homepage "https://github.com/$GITHUB_REPOSITORY"
+            version "$version"
+            license any_of: ["MIT", "Apache-2.0"]
+
+            on_macos do
+              on_arm do
+                url "$(url aarch64-apple-darwin)"
+                sha256 "$(sum aarch64-apple-darwin)"
+              end
+              on_intel do
+                url "$(url x86_64-apple-darwin)"
+                sha256 "$(sum x86_64-apple-darwin)"
+              end
+            end
+
+            on_linux do
+              on_arm do
+                url "$(url aarch64-unknown-linux-gnu)"
+                sha256 "$(sum aarch64-unknown-linux-gnu)"
+              end
+              on_intel do
+                url "$(url x86_64-unknown-linux-gnu)"
+                sha256 "$(sum x86_64-unknown-linux-gnu)"
+              end
+            end
+
+            def install
+              bin.install "cloudeck"
+            end
+
+            test do
+              assert_match "cloudeck #{version}", shell_output("#{bin}/cloudeck --version")
+            end
+          end
+          EOF
+          cat Formula/cloudeck.rb
+      - name: Commit the formula
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout main
+          git add Formula/cloudeck.rb
+          git commit -m "Homebrew formula for $GITHUB_REF_NAME"
+          git push origin main
+
+  # the way the README says to install it
+  brew:
+    needs: release
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install with Homebrew
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv 2>/dev/null || true)"
+          brew tap lindritP/cloudeck "https://github.com/$GITHUB_REPOSITORY"
+          brew install cloudeck
+          brew test cloudeck
+          cloudeck --version

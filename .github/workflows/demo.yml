@@ -1,0 +1,38 @@
+name: Demo GIF
+
+# Renders docs/demo.gif from docs/demo.tape with the demo data and commits it. Started by hand: Actions → Demo GIF.
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  gif:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - run: echo "$PWD/target/release" >> "$GITHUB_PATH"
+      - run: mkdir -p shots
+      - uses: charmbracelet/vhs-action@v2
+        with:
+          path: docs/demo.tape
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo
+          path: |
+            docs/demo.gif
+            shots/
+      - name: Commit the GIF
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/demo.gif
+          git diff --cached --quiet && exit 0
+          git commit -m "Render the demo GIF"
+          git push
