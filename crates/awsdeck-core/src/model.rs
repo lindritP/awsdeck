@@ -43,6 +43,18 @@ impl LogLine {
     }
 }
 
+/// Where log lines come from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum LogSource {
+    /// `docker logs` of a container on an instance, through SSM.
+    Container { instance: String, container: String },
+    /// A CloudWatch log group, or one of its streams.
+    CloudWatch {
+        group: String,
+        stream: Option<String>,
+    },
+}
+
 /// What an action reports back.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Outcome {
@@ -50,13 +62,15 @@ pub struct Outcome {
     pub message: String,
     /// Put into the clipboard, e.g. a presigned URL.
     pub clipboard: Option<String>,
+    /// Shown in a window, e.g. what a Lambda function returned: a title and the text.
+    pub output: Option<(String, String)>,
 }
 
 impl Outcome {
     pub fn message(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
-            clipboard: None,
+            ..Self::default()
         }
     }
 }

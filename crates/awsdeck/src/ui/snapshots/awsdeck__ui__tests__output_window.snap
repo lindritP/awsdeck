@@ -1,0 +1,20 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: "draw_sized(&mut app, 100, 16)"
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333          PROTECTED   DEMO  "
+" Services › Lambda Functions                                                                        "
+"╭ La╭ Invoked shop-image-resize ───────────────────────────────────────────────────────────────╮───╮"
+"│ NA│                                                                                          │   │"
+"│ sh│  Status    200                                                                           │d  │"
+"│ sh│  Version   $LATEST                                                                       │fi │"
+"│ sh│                                                                                          │ep │"
+"│   │  Response                                                                                │   │"
+"│   │  {                                                                                       │   │"
+"│   │    "ok": true                                                                            │   │"
+"│   │  }                                                                                       │   │"
+"│   │                                                                                          │   │"
+"│   │                                                                                          │   │"
+"│   ╰───────────────────────────────────────────────────────────────────────────── y copies it ╯   │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" j/k scroll  y copy  esc close                                                                      "

@@ -363,7 +363,107 @@ fn small_terminals_do_not_panic() {
 }
 
 #[test]
+fn wrapping_keeps_the_indentation() {
+    assert_eq!(
+        wrap_indented("    one two three", 14),
+        ["    one two", "    three"]
+    );
+    assert_eq!(wrap_indented("  \"ok\": true", 40), ["  \"ok\": true"]);
+}
+
+#[test]
 fn account_ids_are_grouped() {
     assert_eq!(account("111122223333"), "1111-2222-3333");
     assert_eq!(account("unknown"), "unknown");
+}
+
+// ---------- 0.4: Lambda, CloudWatch Logs, ECR, SSM ----------
+
+#[test]
+fn lambda_functions() {
+    insta::assert_snapshot!(draw(&mut list("lambda")));
+}
+
+#[test]
+fn log_groups() {
+    insta::assert_snapshot!(draw(&mut list("logs")));
+}
+
+#[test]
+fn ecr_images() {
+    let mut app = list("ecr");
+    let effects = key(&mut app, KeyCode::Enter);
+    answer(&mut app, effects);
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn ssm_parameters() {
+    insta::assert_snapshot!(draw(&mut list("ssm")));
+}
+
+#[test]
+fn run_command_history() {
+    insta::assert_snapshot!(draw(&mut list("commands")));
+}
+
+fn log_lines() -> Vec<awsdeck_core::model::LogLine> {
+    [
+        "2026-11-30T11:58:01Z START RequestId: 5f1c Version: $LATEST",
+        "2026-11-30T11:58:01Z ERROR could not resize image.png: unsupported format",
+        "2026-11-30T11:58:02Z END RequestId: 5f1c",
+    ]
+    .map(awsdeck_core::model::LogLine::parse)
+    .into()
+}
+
+#[test]
+fn cloudwatch_events_with_a_pattern() {
+    let mut app = list("logs");
+    keys(&mut app, "l");
+    keys(&mut app, "/ERROR");
+    key(&mut app, KeyCode::Enter);
+    let view = app.view().id();
+    app.update(Msg::Fetched {
+        generation: 1,
+        view,
+        response: Box::new(Response::Logs(Ok(log_lines()[1..2].to_vec()))),
+    });
+    insta::assert_snapshot!(draw_sized(&mut app, 100, 8));
+}
+
+#[test]
+fn live_tail() {
+    let mut app = list("logs");
+    keys(&mut app, "t");
+    let view = app.view().id();
+    app.update(Msg::Fetched {
+        generation: 1,
+        view,
+        response: Box::new(Response::Tail(Ok(log_lines()))),
+    });
+    insta::assert_snapshot!(draw_sized(&mut app, 100, 9));
+}
+
+#[test]
+fn output_window() {
+    let mut app = list("lambda");
+    app.overlay = Some(crate::app::Overlay::Output(crate::app::Output {
+        title: "Invoked shop-image-resize".into(),
+        text: "Status    200\nVersion   $LATEST\n\nResponse\n{\n  \"ok\": true\n}".into(),
+        scroll: 0,
+    }));
+    insta::assert_snapshot!(draw_sized(&mut app, 100, 16));
+}
+
+#[test]
+fn secret_form() {
+    let mut app = list("ssm");
+    keys(&mut app, "a");
+    for _ in 0..2 {
+        key(&mut app, KeyCode::Down);
+    }
+    key(&mut app, KeyCode::Enter);
+    keys(&mut app, "hunter2");
+    insta::assert_snapshot!(draw_sized(&mut app, 100, 14));
 }

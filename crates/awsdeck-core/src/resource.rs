@@ -18,6 +18,15 @@ pub enum Kind {
     S3Buckets,
     S3Objects,
     S3Versions,
+    LambdaFunctions,
+    LambdaVersions,
+    LogGroups,
+    LogStreams,
+    EcrRepositories,
+    EcrImages,
+    SsmParameters,
+    SsmDocuments,
+    SsmCommands,
 }
 
 /// What a list is limited to: the whole region, or the children of a resource.
@@ -42,6 +51,12 @@ pub enum Scope {
         region: String,
         key: String,
     },
+    /// One Lambda function, e.g. for its versions.
+    Function(String),
+    /// One CloudWatch log group, e.g. for its streams.
+    LogGroup(String),
+    /// One ECR repository, e.g. for its images.
+    Repository(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,6 +239,22 @@ pub enum Action {
     DeleteObject,
     RestoreVersion,
     PresignedUrl,
+    Invoke,
+    /// Log events of a group or stream, read again every few seconds.
+    Events,
+    /// CloudWatch Live Tail: events as they come, billed by the minute.
+    LiveTail,
+    SetRetention,
+    DeleteLogGroup,
+    DeleteLogStream,
+    ScanFindings,
+    CopyPullCommand,
+    DeleteImage,
+    ShowValue,
+    CopyValue,
+    PutValue,
+    DeleteParameter,
+    RunDocument,
     /// Puts the ID into the clipboard.
     CopyId,
 }
@@ -246,6 +277,8 @@ pub struct Field {
     pub label: &'static str,
     pub default: String,
     pub hint: &'static str,
+    /// Shown as dots while typed, e.g. a password.
+    pub secret: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,6 +326,17 @@ impl ActionSpec {
             label,
             default: default.into(),
             hint,
+            secret: false,
+        });
+        self
+    }
+
+    pub fn secret_field(mut self, label: &'static str, hint: &'static str) -> Self {
+        self.fields.push(Field {
+            label,
+            default: String::new(),
+            hint,
+            secret: true,
         });
         self
     }

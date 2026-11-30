@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: "draw(&mut list(\"ssm\"))"
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services › SSM Parameters                                                                                              "
+"╭ SSM Parameters 4 ────────────────────────────────────────────────────────────────────────────────────────────────────╮"
+"│ NAME                                                                  TYPE          VERSION  TIER       MODIFIED     │"
+"│ /acme-shop/prod/DB_PASSWORD                                           SecureString  4        Standard   29 days ago  │"
+"│ /acme-shop/prod/FEATURE_FLAGS                                         StringList    12       Standard   30 h ago     │"
+"│ /acme-shop/prod/SMTP_HOST                                             String        1        Standard   83 days ago  │"
+"│ /acme-shop/prod/STRIPE_KEY                                            SecureString  2        Standard   16 days ago  │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" d details  a actions  v show value  c copy value  / filter  o sort  esc back                                           "

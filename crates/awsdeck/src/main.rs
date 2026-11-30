@@ -111,6 +111,7 @@ fn main() -> Result<()> {
     let runtime = Runtime {
         backend,
         action_log,
+        tails: Default::default(),
     };
 
     tokio::runtime::Runtime::new()?.block_on(async {

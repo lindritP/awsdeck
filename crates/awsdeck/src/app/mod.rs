@@ -14,7 +14,7 @@ use awsdeck_core::{
     audit,
     backend::{BackendError, Identity},
     config::Config,
-    model::{LogLine, Outcome, Target},
+    model::{LogLine, LogSource, Outcome, Target},
     profiles::Profile,
     regions,
     resource::{Details, Item, Kind, Page, Scope},
@@ -90,9 +90,12 @@ pub enum Request {
     },
     Act(Box<Pending>),
     Logs {
-        instance: String,
-        container: String,
+        source: LogSource,
         since: Option<Timestamp>,
+        /// Where the first read of CloudWatch starts.
+        start: Timestamp,
+        /// A CloudWatch filter pattern.
+        pattern: Option<String>,
     },
 }
 
@@ -112,6 +115,8 @@ pub enum Response {
         result: Result<Outcome, BackendError>,
     },
     Logs(Result<Vec<LogLine>, BackendError>),
+    /// Events of a Live Tail session, as they come.
+    Tail(Result<Vec<LogLine>, BackendError>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +142,17 @@ pub enum Effect {
         target: Target,
         instance: String,
         command: Option<String>,
+    },
+    /// Starts a Live Tail session; its events come as [`Response::Tail`].
+    Tail {
+        generation: u64,
+        view: u64,
+        target: Target,
+        group: String,
+    },
+    /// Ends the Live Tail session of a view: it is billed by the minute.
+    StopTail {
+        view: u64,
     },
     /// Into the clipboard.
     Copy(String),
@@ -192,6 +208,15 @@ pub enum Overlay {
     Actions(ActionMenu),
     Form(Form),
     Confirm(Confirm),
+    /// What an action returned, e.g. the response of a Lambda function.
+    Output(Output),
+}
+
+#[derive(Debug)]
+pub struct Output {
+    pub title: String,
+    pub text: String,
+    pub scroll: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,7 +303,7 @@ impl App {
             generation: 0,
             next_view: 0,
         };
-        app.reset_views();
+        app.views.push(View::Services(ServicesView::new(0)));
         if let Some(start) = &options.start
             && let Err(error) = app.run_command(start)
         {
@@ -361,16 +386,31 @@ impl App {
         self.poll()
     }
 
-    /// Back to the previous view; the service list stays.
-    fn pop(&mut self) {
-        if self.views.len() > 1 {
-            self.views.pop();
+    /// Removes the views above the first `len`; the service list stays. Live Tail sessions among them end.
+    fn truncate_views(&mut self, len: usize) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        while self.views.len() > len.max(1) {
+            if let Some(View::Logs(logs)) = self.views.pop()
+                && logs.live
+            {
+                effects.push(Effect::StopTail { view: logs.id });
+            }
         }
+        effects
     }
 
-    fn reset_views(&mut self) {
+    /// Back to the previous view.
+    fn pop(&mut self) -> Vec<Effect> {
+        let len = self.views.len().saturating_sub(1);
+        self.truncate_views(len)
+    }
+
+    /// Only a new service list: another account or region.
+    fn reset_views(&mut self) -> Vec<Effect> {
+        let effects = self.truncate_views(1);
         let id = self.new_view_id();
-        self.views = vec![View::Services(ServicesView::new(id))];
+        self.views[0] = View::Services(ServicesView::new(id));
+        effects
     }
 
     pub fn update(&mut self, msg: Msg) -> Vec<Effect> {
@@ -421,6 +461,10 @@ impl App {
                 view,
                 response,
             } if generation == self.generation => self.on_response(view, *response),
+            // a Live Tail of another profile or region: nobody needs it
+            Msg::Fetched { view, response, .. } if matches!(*response, Response::Tail(_)) => {
+                vec![Effect::StopTail { view }]
+            }
             Msg::Fetched { .. } => vec![],
             Msg::Finished { result } => {
                 if let Err(error) = result {
@@ -502,6 +546,28 @@ impl App {
                 }
             },
             Overlay::Command(command) => self.on_command_key(command, key),
+            Overlay::Output(mut output) => {
+                match key.code {
+                    KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => return vec![],
+                    KeyCode::Char('j') | KeyCode::Down => {
+                        output.scroll = output.scroll.saturating_add(1)
+                    }
+                    KeyCode::Char('k') | KeyCode::Up => {
+                        output.scroll = output.scroll.saturating_sub(1)
+                    }
+                    KeyCode::PageDown => output.scroll = output.scroll.saturating_add(20),
+                    KeyCode::PageUp => output.scroll = output.scroll.saturating_sub(20),
+                    KeyCode::Char('y') => {
+                        let text = output.text.clone();
+                        self.overlay = Some(Overlay::Output(output));
+                        self.notify(NoticeKind::Info, "Copied".into());
+                        return vec![Effect::Copy(text)];
+                    }
+                    _ => {}
+                }
+                self.overlay = Some(Overlay::Output(output));
+                vec![]
+            }
             Overlay::Actions(menu) => self.on_menu_key(menu, key),
             Overlay::Form(form) => self.on_form_key(form, key),
             Overlay::Confirm(mut confirm) => match confirm.on_key(key) {
@@ -578,8 +644,9 @@ impl App {
                         .find(|(_, area)| area.contains(position))
                         .map(|(depth, _)| *depth)
                 {
-                    self.views.truncate(depth + 1);
-                    return self.poll();
+                    let mut effects = self.truncate_views(depth + 1);
+                    effects.extend(self.poll());
+                    return effects;
                 }
                 self.on_view_mouse(mouse)
             }
@@ -610,16 +677,18 @@ impl App {
             region,
             status: Status::Checking,
         });
-        self.reset_lists();
-        self.check()
+        let mut effects = self.reset_lists();
+        effects.extend(self.check());
+        effects
     }
 
     fn switch_region(&mut self, region: String) -> Vec<Effect> {
         match &mut self.session {
             Some(session) => {
                 session.region = region;
-                self.reset_lists();
-                self.check()
+                let mut effects = self.reset_lists();
+                effects.extend(self.check());
+                effects
             }
             None => vec![],
         }
@@ -627,17 +696,18 @@ impl App {
 
     /// Another account or region: the open lists show something else now. Keeps the last list of the whole region on
     /// the path (e.g. the instances, not the security groups of one of them), emptied.
-    fn reset_lists(&mut self) {
+    fn reset_lists(&mut self) -> Vec<Effect> {
         let top = self.views.iter().rev().find_map(|view| match view {
             View::List(list) if list.scope == Scope::Region => Some(list.kind),
             _ => None,
         });
-        self.reset_views();
+        let effects = self.reset_views();
         if let Some(kind) = top {
             let id = self.new_view_id();
             self.views
                 .push(View::List(ListView::new(id, kind, Scope::Region, None)));
         }
+        effects
     }
 
     /// The profile's own region, else the configured one, else the one in use (or the environment's).

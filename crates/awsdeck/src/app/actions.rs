@@ -4,13 +4,13 @@ use awsdeck_core::{
     audit,
     backend::BackendError,
     catalog, guard, host,
-    model::Outcome,
+    model::{LogSource, Outcome},
     resource::{Action, ActionSpec, Effect as Carry, Item, Kind, Scope},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
-use super::{App, Confirm, Effect, LogsView, NoticeKind, Overlay, Request, View};
+use super::{App, Confirm, Effect, LogsView, NoticeKind, Output, Overlay, Request, View};
 
 /// An action on its way: chosen, maybe with input, maybe confirmed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +71,41 @@ impl App {
             }));
         }
         vec![]
+    }
+
+    /// Runs `action` on the current item, if the item has it.
+    pub(super) fn run_action(&mut self, action: Action) -> Vec<Effect> {
+        let Some((view, kind, scope, item)) = self.current_item() else {
+            return vec![];
+        };
+        match catalog::actions(kind, &scope, &item)
+            .into_iter()
+            .find(|spec| spec.action == action)
+        {
+            Some(spec) => self.begin(Pending {
+                inputs: spec
+                    .fields
+                    .iter()
+                    .map(|field| field.default.clone())
+                    .collect(),
+                kind,
+                scope,
+                item,
+                spec,
+                view,
+            }),
+            None => self.open_details_of_current(),
+        }
+    }
+
+    fn open_details_of_current(&mut self) -> Vec<Effect> {
+        let Some((_, kind, scope, item)) = self.current_item() else {
+            return vec![];
+        };
+        let id = self.new_view_id();
+        self.push(View::Details(super::DetailsView::new(
+            id, kind, scope, item,
+        )))
     }
 
     /// A key that starts an action without the menu.
@@ -178,9 +213,50 @@ impl App {
                 let Scope::Instance(instance) = &pending.scope else {
                     return vec![];
                 };
+                let source = LogSource::Container {
+                    instance: instance.clone(),
+                    container: item.id.clone(),
+                };
                 let id = self.new_view_id();
-                let logs = LogsView::new(id, instance.clone(), item.id.clone(), item.name.clone());
+                let logs = LogsView::new(id, source, item.name.clone());
                 self.push(View::Logs(logs))
+            }
+            (Carry::View, Action::Events) => {
+                let (group, stream) = match (pending.kind, &pending.scope) {
+                    // a function knows its log group
+                    (Kind::LambdaFunctions, _) => (item.state.clone().unwrap_or_default(), None),
+                    (Kind::LogStreams, Scope::LogGroup(group)) => {
+                        (group.clone(), Some(item.id.clone()))
+                    }
+                    _ => (item.id.clone(), None),
+                };
+                let id = self.new_view_id();
+                let logs = LogsView::new(
+                    id,
+                    LogSource::CloudWatch { group, stream },
+                    item.name.clone(),
+                );
+                self.push(View::Logs(logs))
+            }
+            (Carry::View, Action::LiveTail) => {
+                let Some(target) = self.connected_target() else {
+                    return vec![];
+                };
+                let id = self.new_view_id();
+                let group = item.id.clone();
+                self.views
+                    .push(View::Logs(LogsView::live_tail(id, group.clone())));
+                self.notify(
+                    NoticeKind::Info,
+                    "Live Tail is billed per minute after 1,800 free minutes a month; esc ends it"
+                        .into(),
+                );
+                vec![Effect::Tail {
+                    generation: self.generation,
+                    view: id,
+                    target,
+                    group,
+                }]
             }
             (Carry::Terminal, action) => self.shell(&pending, action),
             (Carry::Api, _) => {
@@ -338,6 +414,13 @@ impl App {
                 self.notify(NoticeKind::Info, outcome.message);
                 if let Some(text) = outcome.clipboard {
                     effects.push(Effect::Copy(text));
+                }
+                if let Some((title, text)) = outcome.output {
+                    self.overlay = Some(Overlay::Output(Output {
+                        title,
+                        text,
+                        scroll: 0,
+                    }));
                 }
                 // what changed shows after the next read
                 match self.view_by_id(view) {

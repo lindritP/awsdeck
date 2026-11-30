@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services › ECR Repositories › shop-api › Images                                                                        "
+"╭ shop-api › Images 4 ─────────────────────────────────────────────────────────────────────────────────────────────────╮"
+"│ TAGS                         DIGEST               SIZE        PUSHED        LAST PULL     SCAN                       │"
+"│ b7d3e015                     sha256:538454127b09  242 MB      3 h ago       2 h ago       no findings                │"
+"│ 4f2a9c1e                     sha256:f1bbcdcbfa53  242 MB      2 days ago    60 min ago    2 high, 5 medium           │"
+"│ 91c0ffee                     sha256:8ff34785799e  242 MB      5 days ago                  1 medium, 3 low            │"
+"│ <untagged>                   sha256:2e2ac13ef8e8  242 MB      5 days ago                  not scanned                │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" d details  a actions  f scan findings  p copy pull command  / filter  o sort  esc back                                 "

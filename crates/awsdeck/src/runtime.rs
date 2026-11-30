@@ -1,6 +1,11 @@
 //! The event loop: draws, waits for the next message, lets the app update, and carries out the effects.
 
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use awsdeck_core::{
     audit::ActionLog,
@@ -12,6 +17,7 @@ use crossterm::event::{Event, KeyEventKind};
 use jiff::Timestamp;
 use tokio::{
     sync::mpsc::{UnboundedSender, unbounded_channel},
+    task::AbortHandle,
     time::{MissedTickBehavior, interval},
 };
 
@@ -26,6 +32,8 @@ const TICK: Duration = Duration::from_millis(100);
 pub struct Runtime {
     pub backend: Arc<dyn Backend>,
     pub action_log: Option<ActionLog>,
+    /// The running Live Tail sessions, by view.
+    pub tails: Mutex<HashMap<u64, AbortHandle>>,
 }
 
 impl Runtime {
@@ -110,6 +118,51 @@ impl Runtime {
                 let result = self.hand_over(tui, handover).await?;
                 let _ = sender.send(Msg::Finished { result });
             }
+            Effect::Tail {
+                generation,
+                view,
+                target,
+                group,
+            } => {
+                let backend = Arc::clone(&self.backend);
+                let sender = sender.clone();
+                let task = tokio::spawn(async move {
+                    let send = |result| {
+                        sender.send(Msg::Fetched {
+                            generation,
+                            view,
+                            response: Box::new(Response::Tail(result)),
+                        })
+                    };
+                    match backend.live_tail(&target, &group).await {
+                        Ok(mut events) => {
+                            while let Some(batch) = events.recv().await {
+                                if send(batch).is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            let _ = send(Err(error));
+                        }
+                    }
+                });
+                self.tails
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(view, task.abort_handle());
+            }
+            // dropping the receiver in the aborted task ends the session at AWS
+            Effect::StopTail { view } => {
+                if let Some(task) = self
+                    .tails
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&view)
+                {
+                    task.abort();
+                }
+            }
             Effect::Copy(text) => {
                 if let Err(error) = tui.copy(&text) {
                     let _ = sender.send(Msg::Failed(format!(
@@ -180,9 +233,14 @@ async fn fetch(backend: &dyn Backend, target: &Target, request: Request) -> Resp
             Response::Act { pending, result }
         }
         Request::Logs {
-            instance,
-            container,
+            source,
             since,
-        } => Response::Logs(backend.logs(target, &instance, &container, since).await),
+            start,
+            pattern,
+        } => Response::Logs(
+            backend
+                .logs(target, &source, since, start, pattern.as_deref())
+                .await,
+        ),
     }
 }

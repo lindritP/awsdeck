@@ -7,11 +7,11 @@ use std::{
 use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Backend, BackendError, Handover, Identity, aws::container_item};
+use super::{Backend, BackendError, Handover, Identity, Tail, aws::container_item};
 use crate::{
     catalog,
     host::Container,
-    model::{LogLine, Outcome, Target},
+    model::{LogLine, LogSource, Outcome, Target},
     profiles::{Profile, ProfileKind},
     resource::{Action, Cell, Details, Item, Kind, Page, Scope, Section, Tone},
     services::bytes,
@@ -555,6 +555,299 @@ impl DemoBackend {
         })
         .collect()
     }
+
+    fn functions(&self) -> Vec<Item> {
+        [
+            (
+                "shop-image-resize",
+                "python3.13",
+                512,
+                30,
+                4_210_331,
+                40,
+                "Resizes uploaded product images",
+            ),
+            (
+                "shop-order-mailer",
+                "nodejs22.x",
+                256,
+                15,
+                1_802_114,
+                3,
+                "Sends order confirmations",
+            ),
+            (
+                "shop-nightly-report",
+                "java21",
+                1024,
+                300,
+                18_440_902,
+                200,
+                "Nightly sales report",
+            ),
+        ]
+        .iter()
+        .map(
+            |(name, runtime, memory, timeout, size, hours, description)| {
+                Item::new(
+                    *name,
+                    *name,
+                    vec![
+                        Cell::text(*name),
+                        Cell::muted(*runtime),
+                        Cell::number(format!("{memory} MB"), *memory),
+                        Cell::number(format!("{timeout} s"), *timeout),
+                        Cell::number(bytes(*size as u64), *size),
+                        Cell::time(Some(self.ago(*hours))),
+                        Cell::muted(*description),
+                    ],
+                )
+                .state(format!("/aws/lambda/{name}"))
+                .opens(Kind::LambdaVersions, Scope::Function((*name).to_owned()))
+            },
+        )
+        .collect()
+    }
+
+    fn lambda_versions(&self, function: &str) -> Vec<Item> {
+        [
+            ("$LATEST", "", 3),
+            ("3", "live", 30),
+            ("2", "", 200),
+            ("1", "", 900),
+        ]
+        .iter()
+        .map(|(version, aliases, hours)| {
+            Item::new(
+                *version,
+                format!("{function}:{version}"),
+                vec![
+                    Cell::text(*version),
+                    Cell::text(*aliases),
+                    Cell::empty(),
+                    Cell::number("4.2 MB", 4_210_331),
+                    Cell::time(Some(self.ago(*hours))),
+                ],
+            )
+        })
+        .collect()
+    }
+
+    fn log_groups(&self) -> Vec<Item> {
+        [
+            ("/aws/lambda/shop-image-resize", 1_204_331, Some(30), 40),
+            ("/aws/lambda/shop-nightly-report", 88_102, Some(14), 200),
+            ("/aws/lambda/shop-order-mailer", 402_118, None, 300),
+            ("/shop/caddy-access", 98_331_002, Some(90), 400),
+        ]
+        .iter()
+        .map(|(name, stored, retention, hours)| {
+            Item::new(
+                *name,
+                *name,
+                vec![
+                    Cell::text(*name),
+                    Cell::number(bytes(*stored as u64), *stored),
+                    match retention {
+                        Some(days) => Cell::number(format!("{days} days"), *days),
+                        None => Cell::text("never").tone(Tone::Warn),
+                    },
+                    Cell::muted("STANDARD"),
+                    Cell::time(Some(self.ago(*hours))),
+                ],
+            )
+            .opens(Kind::LogStreams, Scope::LogGroup((*name).to_owned()))
+        })
+        .collect()
+    }
+
+    fn log_streams(&self, group: &str) -> Vec<Item> {
+        (0..4)
+            .map(|index| {
+                let name = if group.starts_with("/aws/lambda/") {
+                    format!(
+                        "2026/11/{}/[$LATEST]{:032x}",
+                        30 - index,
+                        0x5f1c_0000 + index
+                    )
+                } else {
+                    format!("caddy/{:016x}", 0xa11c_e000 + index)
+                };
+                Item::new(
+                    &name,
+                    &name,
+                    vec![
+                        Cell::text(&name),
+                        Cell::time(Some(self.ago(index * 24 + 1))),
+                        Cell::time(Some(self.ago(index * 24 + 20))),
+                    ],
+                )
+            })
+            .collect()
+    }
+
+    fn repositories(&self) -> Vec<Item> {
+        ["shop-api", "shop-web", "shop-worker"]
+            .iter()
+            .map(|name| {
+                Item::new(
+                    *name,
+                    *name,
+                    vec![
+                        Cell::text(*name),
+                        Cell::muted(format!(
+                            "111122223333.dkr.ecr.eu-central-1.amazonaws.com/{name}"
+                        )),
+                        Cell::text("yes"),
+                        Cell::muted("mutable"),
+                        Cell::time(Some(self.ago(24 * 400))),
+                    ],
+                )
+                .opens(Kind::EcrImages, Scope::Repository((*name).to_owned()))
+            })
+            .collect()
+    }
+
+    fn images(&self, repository: &str) -> Vec<Item> {
+        let size = if repository == "shop-web" {
+            29_669_993
+        } else {
+            241_952_533
+        };
+        [
+            (
+                "b7d3e015",
+                3,
+                Some(2),
+                Cell::text("no findings").tone(Tone::Good),
+            ),
+            (
+                "4f2a9c1e",
+                50,
+                Some(1),
+                Cell::text("2 high, 5 medium").tone(Tone::Bad),
+            ),
+            (
+                "91c0ffee",
+                122,
+                None,
+                Cell::text("1 medium, 3 low").tone(Tone::Warn),
+            ),
+            ("", 122, None, Cell::muted("not scanned")),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (tag, hours, pulled, scan))| {
+            let seed =
+                0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(index as u64 + 7) ^ repository.len() as u64;
+            let digest = format!("sha256:{}", format!("{seed:016x}").repeat(4));
+            Item::new(
+                &digest,
+                if tag.is_empty() {
+                    format!("sha256:{}", &digest[7..19])
+                } else {
+                    tag.to_owned()
+                },
+                vec![
+                    if tag.is_empty() {
+                        Cell::muted("<untagged>")
+                    } else {
+                        Cell::text(tag)
+                    },
+                    Cell::muted(format!("sha256:{}", &digest[7..19])),
+                    Cell::number(bytes(size as u64), size),
+                    Cell::time(Some(self.ago(hours))),
+                    Cell::time(pulled.map(|hours| self.ago(hours))),
+                    scan,
+                ],
+            )
+            .state(tag)
+        })
+        .collect()
+    }
+
+    fn parameters(&self) -> Vec<Item> {
+        [
+            ("/acme-shop/prod/DB_PASSWORD", "SecureString", 4, 700),
+            ("/acme-shop/prod/FEATURE_FLAGS", "StringList", 12, 30),
+            ("/acme-shop/prod/SMTP_HOST", "String", 1, 2000),
+            ("/acme-shop/prod/STRIPE_KEY", "SecureString", 2, 400),
+        ]
+        .iter()
+        .map(|(name, kind, version, hours)| {
+            Item::new(
+                *name,
+                *name,
+                vec![
+                    Cell::text(*name),
+                    if *kind == "SecureString" {
+                        Cell::text(*kind).tone(Tone::Accent)
+                    } else {
+                        Cell::muted(*kind)
+                    },
+                    Cell::number(version.to_string(), *version),
+                    Cell::muted("Standard"),
+                    Cell::time(Some(self.ago(*hours))),
+                ],
+            )
+            .state(*kind)
+        })
+        .collect()
+    }
+
+    fn documents(&self) -> Vec<Item> {
+        [
+            ("acme-shop-backup", "YAML", "1", 2000),
+            ("acme-shop-deploy", "JSON", "3", 900),
+        ]
+        .iter()
+        .map(|(name, format, version, hours)| {
+            Item::new(
+                *name,
+                *name,
+                vec![
+                    Cell::text(*name),
+                    Cell::muted("Command"),
+                    Cell::muted(*format),
+                    Cell::number(*version, version.parse().unwrap_or_default()),
+                    Cell::time(Some(self.ago(*hours))),
+                ],
+            )
+        })
+        .collect()
+    }
+
+    fn commands(&self) -> Vec<Item> {
+        [
+            ("acme-shop-deploy", "Success", "pipeline 4711", 49),
+            ("AWS-RunShellScript", "Success", "awsdeck: containers", 2),
+            ("AWS-RunShellScript", "Failed", "awsdeck: logs", 26),
+            ("acme-shop-deploy", "Success", "pipeline 4710", 121),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(index, (document, status, comment, hours))| {
+            let id = format!("{:08x}-1c2d-4e5f-8a9b-{:012x}", 0x5eed_0000 + index, index);
+            let tone = if *status == "Success" {
+                Tone::Good
+            } else {
+                Tone::Bad
+            };
+            Item::new(
+                &id,
+                *document,
+                vec![
+                    Cell::time(Some(self.ago(*hours))),
+                    Cell::text(*document),
+                    Cell::muted(INSTANCES[0].id),
+                    Cell::text(*status).tone(tone),
+                    Cell::muted(*comment),
+                ],
+            )
+            .state(INSTANCES[0].id)
+        })
+        .collect()
+    }
 }
 
 #[async_trait]
@@ -638,6 +931,15 @@ impl Backend for DemoBackend {
                 },
             ) => self.objects(bucket, region, prefix),
             (Kind::S3Versions, Scope::Object { key, .. }) => self.versions(key),
+            (Kind::LambdaFunctions, _) => self.functions(),
+            (Kind::LambdaVersions, Scope::Function(function)) => self.lambda_versions(function),
+            (Kind::LogGroups, _) => self.log_groups(),
+            (Kind::LogStreams, Scope::LogGroup(group)) => self.log_streams(group),
+            (Kind::EcrRepositories, _) => self.repositories(),
+            (Kind::EcrImages, Scope::Repository(repository)) => self.images(repository),
+            (Kind::SsmParameters, _) => self.parameters(),
+            (Kind::SsmDocuments, _) => self.documents(),
+            (Kind::SsmCommands, _) => self.commands(),
             _ => {
                 return Err(BackendError::Other(format!(
                     "the demo has no {kind:?} here"
@@ -763,6 +1065,7 @@ impl Backend for DemoBackend {
                         "https://{bucket}.s3.eu-central-1.amazonaws.com/{}?X-Amz-Signature=demo",
                         item.id
                     )),
+                    ..Outcome::default()
                 }
             }
             (_, Action::Download) => Outcome::message(format!(
@@ -770,6 +1073,59 @@ impl Backend for DemoBackend {
                 item.name,
                 inputs.first().map(String::as_str).unwrap_or_default()
             )),
+            (_, Action::Invoke) => Outcome {
+                message: format!("{} ran: status 200", item.name),
+                output: Some((
+                    format!("Invoked {}", item.name),
+                    format!(
+                        "Status    200\nVersion   $LATEST\n\nResponse\n{{\n  \"ok\": true,\n  \"processed\": 3\n}}\n\n\
+                         Log (the last 4 KB)\nSTART RequestId: 5f1c Version: $LATEST\nprocessing {}\n\
+                         END RequestId: 5f1c\nREPORT RequestId: 5f1c Duration: 182.41 ms Billed Duration: 183 ms\n",
+                        inputs.first().map(String::as_str).unwrap_or("{}")
+                    ),
+                )),
+                ..Outcome::default()
+            },
+            (_, Action::ShowValue) => Outcome {
+                message: format!("Value of {}", item.name),
+                output: Some((item.name.clone(), demo_value(item))),
+                ..Outcome::default()
+            },
+            (_, Action::CopyValue) => Outcome {
+                message: format!("Value of {} copied", item.name),
+                clipboard: Some(demo_value(item)),
+                ..Outcome::default()
+            },
+            (_, Action::ScanFindings) => Outcome {
+                message: format!("7 findings in {}", item.name),
+                output: Some((
+                    format!("Scan findings · {}", item.name),
+                    "HIGH (2)\n  CVE-2026-1234  openssl: buffer over-read in the X.509 parser\n  \
+                     CVE-2026-2211  glibc: heap overflow in iconv\n\nMEDIUM (5)\n  CVE-2026-0420  \
+                     zlib: crash on crafted input\n  CVE-2025-9001  curl: cookie leak on redirect\n  \
+                     CVE-2025-8123  busybox: wget path traversal\n  CVE-2025-7710  ncurses: \
+                     out-of-bounds read\n  CVE-2025-6602  expat: memory exhaustion\n"
+                        .into(),
+                )),
+                ..Outcome::default()
+            },
+            (_, Action::CopyPullCommand) => {
+                let repository = match scope {
+                    Scope::Repository(repository) => repository.as_str(),
+                    _ => "repository",
+                };
+                let reference = match item.state.as_deref() {
+                    Some(tag) if !tag.is_empty() => format!(":{tag}"),
+                    _ => format!("@{}", item.id),
+                };
+                let command =
+                    format!("docker pull 111122223333.dkr.ecr.eu-central-1.amazonaws.com/{repository}{reference}");
+                Outcome {
+                    message: format!("Copied {command}"),
+                    clipboard: Some(command),
+                    ..Outcome::default()
+                }
+            }
             (_, action) => Outcome::message(format!("Demo: {action:?} done for {}", item.name)),
         })
     }
@@ -777,18 +1133,23 @@ impl Backend for DemoBackend {
     async fn logs(
         &self,
         _target: &Target,
-        _instance_id: &str,
-        container: &str,
+        source: &LogSource,
         since: Option<Timestamp>,
+        _start: Timestamp,
+        pattern: Option<&str>,
     ) -> Result<Vec<LogLine>, BackendError> {
         self.wait().await;
+        let name = match source {
+            LogSource::Container { container, .. } => container.as_str(),
+            LogSource::CloudWatch { group, .. } => group.as_str(),
+        };
         let now = self.now();
         let seconds = now.as_second().unsigned_abs();
         let line = |at: Timestamp, index: u64| LogLine {
             at: Some(at),
-            text: log_text(container, index),
+            text: log_text(name, index),
         };
-        Ok(match since {
+        let lines: Vec<LogLine> = match since {
             None => (0..80)
                 .rev()
                 .map(|n| {
@@ -800,7 +1161,41 @@ impl Backend for DemoBackend {
                 .collect(),
             // one or two new lines per read
             Some(_) => (0..=seconds % 2).map(|n| line(now, seconds + n)).collect(),
-        })
+        };
+        // a CloudWatch filter pattern, roughly: every term has to occur
+        let terms: Vec<String> = pattern
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(|term| term.trim_matches('"').to_lowercase())
+            .collect();
+        Ok(lines
+            .into_iter()
+            .filter(|line| {
+                terms
+                    .iter()
+                    .all(|term| line.text.to_lowercase().contains(term))
+            })
+            .collect())
+    }
+
+    async fn live_tail(&self, _target: &Target, group: &str) -> Result<Tail, BackendError> {
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let group = group.to_owned();
+        tokio::spawn(async move {
+            let mut index = 0;
+            loop {
+                tokio::time::sleep(Duration::from_millis(900)).await;
+                index += 1;
+                let line = LogLine {
+                    at: Some(Timestamp::now()),
+                    text: log_text(&group, index),
+                };
+                if sender.send(Ok(vec![line])).is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(receiver)
     }
 
     fn shell(&self, _target: &Target, _instance_id: &str, _command: Option<&str>) -> Handover {
@@ -808,7 +1203,7 @@ impl Backend for DemoBackend {
     }
 }
 
-fn log_text(container: &str, index: u64) -> String {
+fn log_text(source: &str, index: u64) -> String {
     let paths = [
         "/api/orders",
         "/api/cart",
@@ -818,8 +1213,9 @@ fn log_text(container: &str, index: u64) -> String {
     ];
     let path = paths[(index % paths.len() as u64) as usize];
     let millis = 7 + (index * 37) % 180;
-    match container {
-        "shop-caddy-1" => {
+    let request = format!("{:08x}", index.wrapping_mul(2_654_435_761) & 0xffff_ffff);
+    match source {
+        "shop-caddy-1" | "/shop/caddy-access" => {
             format!(r#"{{"level":"info","msg":"handled request","uri":"{path}","status":200}}"#)
         }
         "shop-postgres-1" => format!(
@@ -830,7 +1226,25 @@ fn log_text(container: &str, index: u64) -> String {
             "INFO  job SendOrderMail#{} done in {millis} ms",
             9000 + index
         ),
+        group if group.starts_with("/aws/lambda/") => match index % 4 {
+            0 => format!("START RequestId: {request} Version: $LATEST"),
+            1 => format!("INFO processing order {}", 1000 + index),
+            2 => format!("END RequestId: {request}"),
+            _ => format!(
+                "REPORT RequestId: {request} Duration: {millis}.12 ms Billed Duration: {} ms Memory Used: 84 MB",
+                millis + 1
+            ),
+        },
         _ => format!("INFO  GET {path} -> 200 ({millis} ms)"),
+    }
+}
+
+/// The made-up value of a parameter.
+fn demo_value(item: &Item) -> String {
+    match item.state.as_deref() {
+        Some("SecureString") => "s3cr3t-demo-value".into(),
+        Some("StringList") => "checkout-v2,new-search".into(),
+        _ => "smtp.example.com".into(),
     }
 }
 

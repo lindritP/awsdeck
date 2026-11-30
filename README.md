@@ -3,9 +3,11 @@
 A terminal UI for AWS in the style of [k9s](https://k9scli.io): browse the resources of any account, drill down into
 them, see their details and AWS's own JSON, and act on them, with safeguards for production.
 
-**Status:** early development (v0.3). EC2 (instances, volumes, Elastic IPs, security groups and their rules, Docker
-containers on instances) and S3 (buckets, folders, objects, versions) work. Lambda, CloudWatch Logs, ECR, SSM, IAM,
-RDS, ECS, Route 53, AWS Backup and Cost Explorer follow; see [docs/PLAN.md](docs/PLAN.md).
+**Status:** early development (v0.4). Working: EC2 (instances, volumes, Elastic IPs, security groups and their rules,
+Docker containers on instances), S3 (buckets, folders, objects, versions), Lambda (functions, versions), CloudWatch
+Logs (log groups, streams, events, Live Tail), ECR (repositories, images, scan findings) and SSM (parameters,
+documents, Run Command history). IAM, RDS, ECS, Route 53, AWS Backup and Cost Explorer follow; see
+[docs/PLAN.md](docs/PLAN.md).
 
 ## Try it
 
@@ -14,7 +16,7 @@ Needs [Rust](https://rustup.rs) 1.88 or newer.
 ```sh
 cargo run -- --demo        # made-up resources, no AWS account needed
 cargo run                  # your profiles from ~/.aws/config
-cargo run -- ec2           # straight to a list: ec2, volumes, eip, sg, s3
+cargo run -- ec2           # straight to a list: ec2, volumes, eip, sg, s3, lambda, logs, ecr, ssm, documents, commands
 cargo run -- -p prod -r eu-west-1 --read-only
 ```
 
@@ -55,6 +57,17 @@ Long lists load 1000 at a time; the next page comes when you scroll to the end.
 | S3 bucket, folder | upload (`U`) |
 | S3 object | download (`D`), presigned URL (`p`), upload, delete |
 | S3 version | download, restore it as the current version, delete it |
+| Lambda function, version | invoke (`i`, shows the response and the log tail), logs (`l`) |
+| Log group | events (`l`), Live Tail (`t`), set retention, delete |
+| Log stream | events (`l` or `enter`), delete |
+| ECR image | scan findings (`f`), copy the pull command (`p`), delete |
+| SSM parameter | show the value (`v`), copy it (`c`), change it (hidden while typed for SecureStrings), delete |
+| SSM document | run it on instances (`x`) |
+
+In a log: `/` filters (a [CloudWatch filter pattern](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/FilterAndPatternSyntax.html)
+for CloudWatch, plain text for containers), `h` reads further back (30 minutes, 3 hours, a day, a week, 30 days), `G`
+follows new lines, `w` wraps. **Live Tail** is billed by AWS per minute after 1,800 free minutes a month; it ends
+when its view closes.
 
 Docker containers and their logs come from the instance through SSM Run Command (`AWS-RunShellScript`), read-only;
 each read shows up in the Run Command history with the comment `awsdeck: containers` or `awsdeck: logs`.

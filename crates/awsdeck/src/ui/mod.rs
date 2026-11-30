@@ -18,7 +18,7 @@ use ratatui::{
 };
 
 use crate::{
-    app::{ActionMenu, App, CommandLine, Confirm, Form, NoticeKind, Overlay, Status, View},
+    app::{ActionMenu, App, CommandLine, Confirm, Form, NoticeKind, Output, Overlay, Status, View},
     picker::Picker,
     theme::Theme,
 };
@@ -72,6 +72,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         Some(Overlay::Command(command)) => render_command(app, command, frame, area),
         Some(Overlay::Actions(menu)) => render_menu(app, menu, frame, area),
         Some(Overlay::Form(form)) => render_form(app, form, frame, area),
+        Some(Overlay::Output(output)) => render_output(app, output, frame, area),
         None => {}
     }
     app.overlay = overlay;
@@ -358,6 +359,11 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
             add("j/k", "choose");
             add("esc", "close");
         }
+        (Some(Overlay::Output(_)), _) => {
+            add("j/k", "scroll");
+            add("y", "copy");
+            add("esc", "close");
+        }
         (Some(Overlay::Form(_)), _) => {
             add("tab", "next field");
             add("enter", "next / run");
@@ -412,11 +418,27 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
             add("a", "actions");
             add("esc", "back");
         }
-        (None, View::Logs(_)) => {
+        (None, View::Logs(logs)) if logs.editing => {
+            add(
+                "type",
+                if logs.is_cloudwatch() && !logs.live {
+                    "a filter pattern"
+                } else {
+                    "a filter"
+                },
+            );
+            add("enter", "apply");
+            add("esc", "clear");
+        }
+        (None, View::Logs(logs)) => {
             add("j/k", "scroll");
             add("G", "follow");
+            add("/", "filter");
+            if logs.is_cloudwatch() && !logs.live {
+                add("h", "further back");
+            }
             add("w", "wrap");
-            add("esc", "back");
+            add("esc", if logs.live { "end" } else { "back" });
         }
     }
     let mut spans = vec![Span::raw(" ")];
@@ -514,6 +536,13 @@ fn render_help(app: &mut App, frame: &mut Frame, area: Rect) {
         ("o / O", "sort by the next column / the other way round"),
         ("a", "all actions of the resource; some have their own key"),
         ("y", "copy the ID"),
+        ("Logs", ""),
+        (
+            "/",
+            "filter: a CloudWatch filter pattern, or text in container logs",
+        ),
+        ("h", "read further back (CloudWatch)"),
+        ("G / w", "follow new lines / wrap long lines"),
         ("r", "read again"),
         ("Anywhere", ""),
         ("P / R", "profile / region (or click them in the header)"),
@@ -755,6 +784,11 @@ fn render_form(app: &mut App, form: &Form, frame: &mut Frame, area: Rect) {
     for (index, (field, value)) in pending.spec.fields.iter().zip(&pending.inputs).enumerate() {
         let focused = index == form.focus;
         // a long value shows its end, where the typing happens
+        let value = if field.secret {
+            "•".repeat(value.chars().count())
+        } else {
+            value.clone()
+        };
         let count = value.chars().count();
         let value = if count > room {
             format!(
@@ -762,7 +796,7 @@ fn render_form(app: &mut App, form: &Form, frame: &mut Frame, area: Rect) {
                 value.chars().skip(count - room + 1).collect::<String>()
             )
         } else {
-            value.clone()
+            value
         };
         lines.push(Line::from(Span::styled(
             field.label,
@@ -805,6 +839,45 @@ fn render_form(app: &mut App, form: &Form, frame: &mut Frame, area: Rect) {
     );
 }
 
+fn render_output(app: &mut App, output: &mut Output, frame: &mut Frame, area: Rect) {
+    let theme = app.theme;
+    let popup = centered(
+        area,
+        area.width.saturating_sub(8).min(110),
+        area.height.saturating_sub(4),
+    );
+    app.areas.overlay = popup;
+    frame.render_widget(Clear, popup);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(theme.accent))
+        .title(
+            Line::from(format!(" {} ", output.title))
+                .fg(theme.text)
+                .bold(),
+        )
+        .title_bottom(
+            Line::from(Span::styled(" y copies it ", Style::new().fg(theme.muted))).right_aligned(),
+        )
+        .padding(Padding::new(2, 2, 1, 0));
+    let inner = block.inner(popup);
+    let lines: Vec<Line> = output
+        .text
+        .lines()
+        .flat_map(|line| wrap_indented(&line.replace('\t', "    "), usize::from(inner.width)))
+        .map(|line| Line::from(Span::styled(line, Style::new().fg(theme.text))))
+        .collect();
+    output.scroll = output
+        .scroll
+        .min((lines.len() as u16).saturating_sub(inner.height));
+    frame.render_widget(
+        Paragraph::new(lines)
+            .scroll((output.scroll, 0))
+            .block(block),
+        popup,
+    );
+}
+
 /// A rectangle of at most `width` × `height` in the middle of `area`.
 fn centered(area: Rect, width: u16, height: u16) -> Rect {
     let [area] = Layout::horizontal([Constraint::Length(width.min(area.width))])
@@ -814,6 +887,17 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
         .flex(Flex::Center)
         .areas(area);
     area
+}
+
+/// Like [`wrap`], but keeps the indentation of `text` on every line, e.g. for JSON or stack traces.
+fn wrap_indented(text: &str, width: usize) -> Vec<String> {
+    let body = text.trim_start();
+    let indent = &text[..text.len() - body.len()];
+    let room = width.saturating_sub(indent.chars().count()).max(10);
+    wrap(body, room)
+        .into_iter()
+        .map(|line| format!("{indent}{line}"))
+        .collect()
 }
 
 /// Breaks `text` into lines of at most `width` characters, at spaces where possible.

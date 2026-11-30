@@ -37,6 +37,7 @@ impl View {
             Self::Services(_) => "Services".into(),
             Self::List(list) => list.title.clone(),
             Self::Details(details) => details.item.name.clone(),
+            Self::Logs(logs) if logs.live => format!("Live Tail · {}", logs.label),
             Self::Logs(logs) => format!("logs of {}", logs.label),
         }
     }
@@ -288,6 +289,7 @@ impl App {
         };
         let tick = self.tick;
         let generation = self.generation;
+        let now = self.now;
         let view = self
             .views
             .last_mut()
@@ -344,12 +346,14 @@ impl App {
                 }
             }
             View::Logs(logs) => {
-                if logs.due(tick) {
+                if logs.due(tick) && !logs.editing {
                     logs.loading = true;
                     requests.push(Request::Logs {
-                        instance: logs.instance.clone(),
-                        container: logs.container.clone(),
+                        source: logs.source.clone(),
                         since: logs.last_at(),
+                        start: now - jiff::SignedDuration::from_mins(logs.minutes()),
+                        pattern: (logs.is_cloudwatch() && !logs.pattern.is_empty())
+                            .then(|| logs.pattern.clone()),
                     });
                 }
             }
@@ -412,32 +416,50 @@ impl App {
                     logs.finish(result, tick);
                 }
             }
+            Response::Tail(result) => {
+                let result = self.outcome(result);
+                return match self.view_by_id(view) {
+                    Some(View::Logs(logs)) => {
+                        logs.finish(result, tick);
+                        vec![]
+                    }
+                    // the view was closed before the session noticed
+                    _ => vec![Effect::StopTail { view }],
+                };
+            }
         }
         // e.g. the next page, now that the first one is there
         self.poll()
     }
 
     pub(super) fn on_view_key(&mut self, key: KeyEvent) -> Vec<Effect> {
-        // a list's filter takes every key
-        if let View::List(list) = self.view_mut()
-            && list.filtering
-        {
-            return self.on_filter_key(key);
+        // a filter or pattern being typed takes every key
+        match self.view_mut() {
+            View::List(list) if list.filtering => return self.on_filter_key(key),
+            View::Logs(logs) if logs.editing => return self.on_logs_key(key),
+            _ => {}
         }
         match key.code {
             KeyCode::Esc if self.views.len() > 1 => {
-                if let View::List(list) = self.view_mut()
-                    && !list.filter.is_empty()
-                {
-                    list.set_filter(String::new());
-                    return vec![];
+                match self.view_mut() {
+                    View::List(list) if !list.filter.is_empty() => {
+                        list.set_filter(String::new());
+                        return vec![];
+                    }
+                    View::Logs(logs) if !logs.pattern.is_empty() => {
+                        logs.editing = true;
+                        return self.on_logs_key(key);
+                    }
+                    _ => {}
                 }
-                self.pop();
-                return self.poll();
+                let mut effects = self.pop();
+                effects.extend(self.poll());
+                return effects;
             }
             KeyCode::Char('q') if self.views.len() > 1 => {
-                self.pop();
-                return self.poll();
+                let mut effects = self.pop();
+                effects.extend(self.poll());
+                return effects;
             }
             KeyCode::Char('q') => {
                 self.should_quit = true;
@@ -598,14 +620,16 @@ impl App {
             return vec![];
         };
         let (kind, scope) = (list.kind, list.scope.clone());
-        match (&item.open, drill) {
-            (Some((child, child_scope)), true) => {
+        match (&item.open, drill, catalog::info(kind).enter) {
+            (Some((child, child_scope)), true, _) => {
                 let title = match child {
                     Kind::S3Objects | Kind::S3Versions => item.name.clone(),
                     _ => format!("{} › {}", item.name, catalog::info(*child).title),
                 };
                 self.open_list(*child, child_scope.clone(), Some(title))
             }
+            // e.g. the events of a log stream
+            (None, true, Some(action)) => self.run_action(action),
             _ => self.open_details(kind, scope, item),
         }
     }
@@ -722,8 +746,9 @@ impl App {
                     .or_else(|| catalog::suggestions(alias).into_iter().next())
                     .ok_or_else(|| format!("unknown command {alias:?}: try :ec2, :s3, :sg …"))?;
                 // like k9s: a command starts a new path from the service list
-                self.views.truncate(1);
-                Ok(self.open_list(info.kind, Scope::Region, None))
+                let mut effects = self.truncate_views(1);
+                effects.extend(self.open_list(info.kind, Scope::Region, None));
+                Ok(effects)
             }
             _ => Err(format!("unknown command {text:?}")),
         }

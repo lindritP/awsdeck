@@ -12,15 +12,15 @@ use aws_sdk_ssm::{
 };
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Backend, BackendError, Handover, Identity};
+use super::{Backend, BackendError, Handover, Identity, Tail};
 use crate::{
     catalog,
     errors::Errors,
     host,
-    model::{LogLine, Outcome, Target},
+    model::{LogLine, LogSource, Outcome, Target},
     profiles::{self, Profile, ProfileKind},
     resource::{Action, Cell, Details, Item, Kind, Page, Scope, Section, Tone},
-    services::{ec2, s3},
+    services::{ec2, ecr, lambda, logs, s3, ssm},
 };
 
 /// How long a script on an instance may take before awsdeck gives up waiting.
@@ -87,6 +87,22 @@ impl AwsBackend {
 
     async fn s3(&self, target: &Target) -> aws_sdk_s3::Client {
         aws_sdk_s3::Client::new(&self.config(target).await)
+    }
+
+    async fn lambda(&self, target: &Target) -> aws_sdk_lambda::Client {
+        aws_sdk_lambda::Client::new(&self.config(target).await)
+    }
+
+    async fn cloudwatch_logs(&self, target: &Target) -> aws_sdk_cloudwatchlogs::Client {
+        aws_sdk_cloudwatchlogs::Client::new(&self.config(target).await)
+    }
+
+    async fn ecr(&self, target: &Target) -> aws_sdk_ecr::Client {
+        aws_sdk_ecr::Client::new(&self.config(target).await)
+    }
+
+    async fn ssm(&self, target: &Target) -> aws_sdk_ssm::Client {
+        aws_sdk_ssm::Client::new(&self.config(target).await)
     }
 
     /// Runs `script` on the instance with `AWS-RunShellScript` and waits for its output.
@@ -286,6 +302,25 @@ impl Backend for AwsBackend {
             Kind::S3Buckets => s3::buckets(&self.s3(&target).await, token, &errors).await,
             Kind::S3Objects => s3::objects(&self.s3(&target).await, scope, token, &errors).await,
             Kind::S3Versions => s3::versions(&self.s3(&target).await, scope, token, &errors).await,
+            Kind::LambdaFunctions => {
+                lambda::functions(&self.lambda(&target).await, token, &errors).await
+            }
+            Kind::LambdaVersions => {
+                lambda::versions(&self.lambda(&target).await, scope, token, &errors).await
+            }
+            Kind::LogGroups => {
+                logs::groups(&self.cloudwatch_logs(&target).await, token, &errors).await
+            }
+            Kind::LogStreams => {
+                logs::streams(&self.cloudwatch_logs(&target).await, scope, token, &errors).await
+            }
+            Kind::EcrRepositories => {
+                ecr::repositories(&self.ecr(&target).await, token, &errors).await
+            }
+            Kind::EcrImages => ecr::images(&self.ecr(&target).await, scope, token, &errors).await,
+            Kind::SsmParameters => ssm::parameters(&self.ssm(&target).await, token, &errors).await,
+            Kind::SsmDocuments => ssm::documents(&self.ssm(&target).await, token, &errors).await,
+            Kind::SsmCommands => ssm::commands(&self.ssm(&target).await, &errors).await,
         }
     }
 
@@ -314,7 +349,32 @@ impl Backend for AwsBackend {
             Kind::S3Buckets | Kind::S3Objects | Kind::S3Versions => {
                 s3::describe(&self.s3(&target).await, kind, scope, item, &errors).await
             }
-            _ => ec2::describe(&self.ec2(&target).await, kind, item, &errors).await,
+            Kind::LambdaFunctions | Kind::LambdaVersions => {
+                lambda::describe(&self.lambda(&target).await, kind, scope, item, &errors).await
+            }
+            Kind::LogGroups | Kind::LogStreams => {
+                logs::describe(
+                    &self.cloudwatch_logs(&target).await,
+                    kind,
+                    scope,
+                    item,
+                    &errors,
+                )
+                .await
+            }
+            Kind::EcrRepositories | Kind::EcrImages => {
+                ecr::describe(&self.ecr(&target).await, kind, scope, item, &errors).await
+            }
+            Kind::SsmParameters | Kind::SsmDocuments | Kind::SsmCommands => {
+                ssm::describe(&self.ssm(&target).await, kind, item, &errors).await
+            }
+            Kind::Ec2Instances
+            | Kind::Ec2Volumes
+            | Kind::Ec2Addresses
+            | Kind::Ec2SecurityGroups
+            | Kind::Ec2SecurityGroupRules => {
+                ec2::describe(&self.ec2(&target).await, kind, item, &errors).await
+            }
         }
     }
 
@@ -386,7 +446,50 @@ impl Backend for AwsBackend {
                 )
                 .await
             }
-            _ => ec2::act(
+            Kind::LambdaFunctions | Kind::LambdaVersions => {
+                lambda::act(
+                    &self.lambda(&target).await,
+                    kind,
+                    scope,
+                    item,
+                    action,
+                    inputs,
+                    &errors,
+                )
+                .await
+            }
+            Kind::LogGroups | Kind::LogStreams => {
+                logs::act(
+                    &self.cloudwatch_logs(&target).await,
+                    kind,
+                    scope,
+                    item,
+                    action,
+                    inputs,
+                    &errors,
+                )
+                .await
+            }
+            Kind::EcrRepositories | Kind::EcrImages => {
+                ecr::act(&self.ecr(&target).await, kind, scope, item, action, &errors).await
+            }
+            Kind::SsmParameters | Kind::SsmDocuments | Kind::SsmCommands => {
+                ssm::act(
+                    &self.ssm(&target).await,
+                    kind,
+                    item,
+                    action,
+                    inputs,
+                    &errors,
+                )
+                .await
+            }
+            Kind::Ec2Instances
+            | Kind::Ec2Volumes
+            | Kind::Ec2Addresses
+            | Kind::Ec2SecurityGroups
+            | Kind::Ec2SecurityGroupRules
+            | Kind::Ec2Containers => ec2::act(
                 &self.ec2(&target).await,
                 kind,
                 scope,
@@ -403,20 +506,51 @@ impl Backend for AwsBackend {
     async fn logs(
         &self,
         target: &Target,
-        instance_id: &str,
-        container: &str,
+        source: &LogSource,
         since: Option<Timestamp>,
+        start: Timestamp,
+        pattern: Option<&str>,
     ) -> Result<Vec<LogLine>, BackendError> {
-        // the newest line again would be shown twice: start just after it
-        let since = since.map(|at| {
-            let after = at + SignedDuration::from_nanos(1);
-            format!("{}.{:09}", after.as_second(), after.subsec_nanosecond())
-        });
-        let script = host::logs_script(container, since.as_deref()).map_err(BackendError::Other)?;
-        let output = self
-            .run_script(target, instance_id, &script, "awsdeck: logs")
-            .await?;
-        Ok(host::parse_logs(&output))
+        match source {
+            LogSource::Container {
+                instance,
+                container,
+            } => {
+                // the newest line again would be shown twice: start just after it
+                let since = since.map(|at| {
+                    let after = at + SignedDuration::from_nanos(1);
+                    format!("{}.{:09}", after.as_second(), after.subsec_nanosecond())
+                });
+                let script =
+                    host::logs_script(container, since.as_deref()).map_err(BackendError::Other)?;
+                let output = self
+                    .run_script(target, instance, &script, "awsdeck: logs")
+                    .await?;
+                Ok(host::parse_logs(&output))
+            }
+            LogSource::CloudWatch { group, stream } => {
+                // CloudWatch has milliseconds: the next one after the newest line
+                let start = since.map_or(start, |at| at + SignedDuration::from_millis(1));
+                logs::events(
+                    &self.cloudwatch_logs(target).await,
+                    group,
+                    stream.as_deref(),
+                    start,
+                    pattern,
+                    &Self::errors(&target.profile),
+                )
+                .await
+            }
+        }
+    }
+
+    async fn live_tail(&self, target: &Target, group: &str) -> Result<Tail, BackendError> {
+        logs::live_tail(
+            &self.cloudwatch_logs(target).await,
+            group,
+            &Self::errors(&target.profile),
+        )
+        .await
     }
 
     fn shell(&self, target: &Target, instance_id: &str, command: Option<&str>) -> Handover {

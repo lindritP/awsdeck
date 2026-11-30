@@ -57,7 +57,7 @@ pub(super) fn render(app: &mut App, services: &mut ServicesView, frame: &mut Fra
     let table = Table::new(
         rows,
         [
-            Constraint::Length(9),
+            Constraint::Length(10),
             Constraint::Length(18),
             Constraint::Length(10),
             Constraint::Fill(1),

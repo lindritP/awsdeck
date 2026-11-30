@@ -555,6 +555,7 @@ pub async fn act(
                     file_name(&key)
                 ),
                 clipboard: Some(request.uri().to_owned()),
+                ..Outcome::default()
             })
         }
         _ => Err(BackendError::Other(format!(

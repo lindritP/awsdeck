@@ -45,6 +45,8 @@ pub struct KindInfo {
     pub top_level: bool,
     /// Seconds between automatic reloads; `None` for lists that are costly or rarely change.
     pub refresh_secs: Option<u64>,
+    /// What Enter does for items that have no list below them; their details if `None`.
+    pub enter: Option<Action>,
 }
 
 pub const KINDS: &[KindInfo] = &[
@@ -65,6 +67,7 @@ pub const KINDS: &[KindInfo] = &[
         ],
         top_level: true,
         refresh_secs: Some(30),
+        enter: None,
     },
     KindInfo {
         kind: Kind::Ec2Volumes,
@@ -83,6 +86,7 @@ pub const KINDS: &[KindInfo] = &[
         ],
         top_level: true,
         refresh_secs: Some(60),
+        enter: None,
     },
     KindInfo {
         kind: Kind::Ec2Addresses,
@@ -98,6 +102,7 @@ pub const KINDS: &[KindInfo] = &[
         ],
         top_level: true,
         refresh_secs: Some(60),
+        enter: None,
     },
     KindInfo {
         kind: Kind::Ec2SecurityGroups,
@@ -114,6 +119,7 @@ pub const KINDS: &[KindInfo] = &[
         ],
         top_level: true,
         refresh_secs: Some(60),
+        enter: None,
     },
     KindInfo {
         kind: Kind::Ec2SecurityGroupRules,
@@ -130,6 +136,7 @@ pub const KINDS: &[KindInfo] = &[
         ],
         top_level: false,
         refresh_secs: Some(60),
+        enter: None,
     },
     KindInfo {
         kind: Kind::Ec2Containers,
@@ -146,6 +153,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: false,
         // each read is a command on the server, visible in the SSM command history
         refresh_secs: Some(60),
+        enter: Some(Action::ContainerLogs),
     },
     KindInfo {
         kind: Kind::S3Buckets,
@@ -155,6 +163,7 @@ pub const KINDS: &[KindInfo] = &[
         columns: &[fill("NAME"), column("REGION", 15), column("CREATED", 12)],
         top_level: true,
         refresh_secs: None,
+        enter: None,
     },
     KindInfo {
         kind: Kind::S3Objects,
@@ -169,6 +178,7 @@ pub const KINDS: &[KindInfo] = &[
         ],
         top_level: false,
         refresh_secs: None,
+        enter: None,
     },
     KindInfo {
         kind: Kind::S3Versions,
@@ -184,6 +194,152 @@ pub const KINDS: &[KindInfo] = &[
         ],
         top_level: false,
         refresh_secs: None,
+        enter: None,
+    },
+    KindInfo {
+        kind: Kind::LambdaFunctions,
+        service: "Lambda",
+        title: "Functions",
+        aliases: &["lambda", "functions", "function", "fn"],
+        columns: &[
+            fill("NAME"),
+            column("RUNTIME", 12),
+            column("MEMORY", 8),
+            column("TIMEOUT", 8),
+            column("SIZE", 9),
+            column("MODIFIED", 12),
+            fill("DESCRIPTION"),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+    },
+    KindInfo {
+        kind: Kind::LambdaVersions,
+        service: "Lambda",
+        title: "Versions",
+        aliases: &["lambda-versions"],
+        columns: &[
+            column("VERSION", 9),
+            fill("ALIASES"),
+            fill("DESCRIPTION"),
+            column("SIZE", 9),
+            column("MODIFIED", 12),
+        ],
+        top_level: false,
+        refresh_secs: None,
+        enter: None,
+    },
+    KindInfo {
+        kind: Kind::LogGroups,
+        service: "CloudWatch",
+        title: "Log Groups",
+        aliases: &["logs", "log-groups", "lg", "cloudwatch"],
+        columns: &[
+            fill("NAME"),
+            column("STORED", 10),
+            column("RETENTION", 10),
+            column("CLASS", 11),
+            column("CREATED", 12),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+    },
+    KindInfo {
+        kind: Kind::LogStreams,
+        service: "CloudWatch",
+        title: "Log Streams",
+        aliases: &["streams"],
+        columns: &[
+            fill("NAME"),
+            column("LAST EVENT", 12),
+            column("CREATED", 12),
+        ],
+        top_level: false,
+        refresh_secs: Some(30),
+        enter: Some(Action::Events),
+    },
+    KindInfo {
+        kind: Kind::EcrRepositories,
+        service: "ECR",
+        title: "Repositories",
+        aliases: &["ecr", "repositories", "repos"],
+        columns: &[
+            fill("NAME"),
+            fill("URI"),
+            column("SCAN ON PUSH", 12),
+            column("TAGS", 10),
+            column("CREATED", 12),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+    },
+    KindInfo {
+        kind: Kind::EcrImages,
+        service: "ECR",
+        title: "Images",
+        aliases: &["images"],
+        columns: &[
+            fill("TAGS"),
+            column("DIGEST", 19),
+            column("SIZE", 10),
+            column("PUSHED", 12),
+            column("LAST PULL", 12),
+            fill("SCAN"),
+        ],
+        top_level: false,
+        refresh_secs: Some(60),
+        enter: None,
+    },
+    KindInfo {
+        kind: Kind::SsmParameters,
+        service: "SSM",
+        title: "Parameters",
+        aliases: &["ssm", "parameters", "params", "ps"],
+        columns: &[
+            fill("NAME"),
+            column("TYPE", 12),
+            column("VERSION", 7),
+            column("TIER", 9),
+            column("MODIFIED", 12),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+    },
+    KindInfo {
+        kind: Kind::SsmDocuments,
+        service: "SSM",
+        title: "Documents",
+        aliases: &["documents", "docs"],
+        columns: &[
+            fill("NAME"),
+            column("TYPE", 14),
+            column("FORMAT", 7),
+            column("VERSION", 7),
+            column("CREATED", 12),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+    },
+    KindInfo {
+        kind: Kind::SsmCommands,
+        service: "SSM",
+        title: "Run Command",
+        aliases: &["commands", "runs", "run-command"],
+        columns: &[
+            column("REQUESTED", 12),
+            fill("DOCUMENT"),
+            column("INSTANCE", 20),
+            column("STATUS", 11),
+            fill("COMMENT"),
+        ],
+        top_level: true,
+        refresh_secs: Some(30),
+        enter: None,
     },
 ];
 
@@ -267,6 +423,66 @@ pub fn raw_command(kind: Kind, scope: &Scope, item: &Item) -> Option<Vec<String>
             key,
             "--version-id",
             &item.id,
+        ],
+        (Kind::LambdaFunctions, _) => vec![
+            "lambda",
+            "get-function-configuration",
+            "--function-name",
+            &item.id,
+        ],
+        (Kind::LambdaVersions, Scope::Function(function)) => vec![
+            "lambda",
+            "get-function-configuration",
+            "--function-name",
+            function,
+            "--qualifier",
+            &item.id,
+        ],
+        (Kind::LogGroups, _) => vec![
+            "logs",
+            "describe-log-groups",
+            "--log-group-name-prefix",
+            &item.id,
+        ],
+        (Kind::LogStreams, Scope::LogGroup(group)) => vec![
+            "logs",
+            "describe-log-streams",
+            "--log-group-name",
+            group,
+            "--log-stream-name-prefix",
+            &item.id,
+        ],
+        (Kind::EcrRepositories, _) => vec![
+            "ecr",
+            "describe-repositories",
+            "--repository-names",
+            &item.id,
+        ],
+        (Kind::EcrImages, Scope::Repository(repository)) => {
+            return Some(
+                [
+                    "ecr",
+                    "describe-images",
+                    "--repository-name",
+                    repository,
+                    "--image-ids",
+                ]
+                .into_iter()
+                .map(ToOwned::to_owned)
+                .chain([format!("imageDigest={}", item.id)])
+                .collect(),
+            );
+        }
+        // without decryption: a SecureString shows as cipher text
+        (Kind::SsmParameters, _) => vec!["ssm", "get-parameter", "--name", &item.id],
+        (Kind::SsmDocuments, _) => vec!["ssm", "describe-document", "--name", &item.id],
+        (Kind::SsmCommands, _) => vec![
+            "ssm",
+            "get-command-invocation",
+            "--command-id",
+            &item.id,
+            "--instance-id",
+            item.state.as_deref()?,
         ],
         _ => return None,
     };
@@ -385,9 +601,75 @@ pub fn actions(kind: Kind, scope: &Scope, item: &Item) -> Vec<ActionSpec> {
             );
             actions
         }
+        Kind::LambdaFunctions => vec![
+            invoke(),
+            ActionSpec::new(Action::Events, "logs", Effect::View).key('l'),
+        ],
+        Kind::LambdaVersions => vec![invoke()],
+        Kind::LogGroups => vec![
+            ActionSpec::new(Action::Events, "events", Effect::View).key('l'),
+            ActionSpec::new(
+                Action::LiveTail,
+                "Live Tail (billed per minute)",
+                Effect::View,
+            )
+            .key('t'),
+            ActionSpec::new(Action::SetRetention, "set retention", Effect::Api)
+                .risk(Risk::Change)
+                .field(
+                    "Days",
+                    "30",
+                    "1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, … or never",
+                ),
+            ActionSpec::new(Action::DeleteLogGroup, "delete", Effect::Api).risk(Risk::Destructive),
+        ],
+        Kind::LogStreams => vec![
+            ActionSpec::new(Action::Events, "events", Effect::View).key('l'),
+            ActionSpec::new(Action::DeleteLogStream, "delete", Effect::Api).risk(Risk::Destructive),
+        ],
+        Kind::EcrRepositories => vec![],
+        Kind::EcrImages => vec![
+            ActionSpec::new(Action::ScanFindings, "scan findings", Effect::Api).key('f'),
+            ActionSpec::new(Action::CopyPullCommand, "copy pull command", Effect::Api).key('p'),
+            ActionSpec::new(Action::DeleteImage, "delete", Effect::Api).risk(Risk::Destructive),
+        ],
+        Kind::SsmParameters => {
+            let put =
+                ActionSpec::new(Action::PutValue, "change value", Effect::Api).risk(Risk::Change);
+            vec![
+                ActionSpec::new(Action::ShowValue, "show value", Effect::Api).key('v'),
+                ActionSpec::new(Action::CopyValue, "copy value", Effect::Api).key('c'),
+                if state == "SecureString" {
+                    put.secret_field(
+                        "New value",
+                        "hidden while typed; the type stays SecureString",
+                    )
+                } else {
+                    put.field("New value", "", "")
+                },
+                ActionSpec::new(Action::DeleteParameter, "delete", Effect::Api)
+                    .risk(Risk::Destructive),
+            ]
+        }
+        Kind::SsmDocuments => vec![
+            ActionSpec::new(Action::RunDocument, "run", Effect::Api)
+                .key('x')
+                .risk(Risk::Change)
+                .field("Instance IDs", "", "one or more, separated by commas")
+                .field("Parameters", "", "Name=value; Other=value")
+                .field("Comment", "awsdeck", ""),
+        ],
+        Kind::SsmCommands => vec![],
     };
     actions.push(copy);
     actions
+}
+
+fn invoke() -> ActionSpec {
+    ActionSpec::new(Action::Invoke, "invoke", Effect::Api)
+        .key('i')
+        .risk(Risk::Change)
+        .field("Payload", "{}", "JSON; the function runs for real")
 }
 
 fn add_rule() -> ActionSpec {
@@ -468,7 +750,9 @@ mod tests {
             "matches the service name too"
         );
         assert_eq!(kinds("").len(), top_level().count());
-        assert!(kinds("lambda").is_empty());
+        assert!(kinds("rds").is_empty());
+        assert_eq!(kinds("logs")[0], Kind::LogGroups);
+        assert_eq!(kinds("lambda")[0], Kind::LambdaFunctions);
         assert_eq!(
             by_alias(" EIP ").map(|info| info.kind),
             Some(Kind::Ec2Addresses)

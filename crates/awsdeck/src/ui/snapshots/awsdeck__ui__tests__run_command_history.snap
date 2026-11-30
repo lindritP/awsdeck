@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: "draw(&mut list(\"commands\"))"
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services › SSM Run Command                                                                                             "
+"╭ SSM Run Command 4 ───────────────────────────────────────────────────────────────────────────────────────────────────╮"
+"│ REQUESTED     DOCUMENT                           INSTANCE              STATUS       COMMENT                          │"
+"│ 2 days ago    acme-shop-deploy                   i-0a1b2c3d4e5f60001   Success      pipeline 4711                    │"
+"│ 2 h ago       AWS-RunShellScript                 i-0a1b2c3d4e5f60001   Success      awsdeck: containers              │"
+"│ 26 h ago      AWS-RunShellScript                 i-0a1b2c3d4e5f60001   Failed       awsdeck: logs                    │"
+"│ 5 days ago    acme-shop-deploy                   i-0a1b2c3d4e5f60001   Success      pipeline 4710                    │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" d details  a actions  / filter  o sort  esc back                                                                       "

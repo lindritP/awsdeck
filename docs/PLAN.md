@@ -61,8 +61,8 @@ crates/awsdeck/          the TUI
 |---|---|---|
 | 0.1 | Foundation: event loop, profiles, SSO login, themes, settings, demo backend | done |
 | 0.2 | Project dashboard | done, replaced by the browser in 0.3 |
-| 0.3 | CI on Linux only for pushes. Dashboard removed. The browser: service list, `:` commands, filter, sorting, drill-down, details with raw JSON, action menu, input forms, paging. EC2 and S3 with all their actions | Instances and buckets can be browsed in any account, a shell opened and files downloaded |
-| 0.4 | Lambda, CloudWatch Logs, ECR, SSM | Logs and parameters without the console |
+| 0.3 | CI on Linux only for pushes. Dashboard removed. The browser: service list, `:` commands, filter, sorting, drill-down, details with raw JSON, action menu, input forms, paging. EC2 and S3 with all their actions | done |
+| 0.4 | Lambda, CloudWatch Logs (events, filter patterns, Live Tail), ECR, SSM (parameters, documents, Run Command history) | done |
 | 0.5 | IAM, RDS, ECS, Route 53, AWS Backup, Cost Explorer | All twelve services |
 | 0.6 | Tag views with costs per tag, compare, polish and speed | `:tag Project=…` shows a whole project |
 | 1.0 | README with GIF, Homebrew, crates.io | `brew install lindritP/tap/awsdeck` works |

@@ -6,10 +6,11 @@ mod demo;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
+use tokio::sync::mpsc::UnboundedReceiver;
 
 pub use self::{aws::AwsBackend, demo::DemoBackend};
 use crate::{
-    model::{LogLine, Outcome, Target},
+    model::{LogLine, LogSource, Outcome, Target},
     profiles::Profile,
     resource::{Action, Details, Item, Kind, Page, Scope},
 };
@@ -30,6 +31,9 @@ pub enum BackendError {
     #[error("{0}")]
     Other(String),
 }
+
+/// The events of a Live Tail session, as they come.
+pub type Tail = UnboundedReceiver<Result<Vec<LogLine>, BackendError>>;
 
 /// A program that needs the terminal, e.g. `aws sso login` or a shell on an instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,14 +93,19 @@ pub trait Backend: Send + Sync {
         inputs: &[String],
     ) -> Result<Outcome, BackendError>;
 
-    /// The last lines of a container's log on an instance, or the lines after `since`.
+    /// Log lines after `since`; the first time (no `since`) the newest ones, for CloudWatch from `start` on. `pattern`
+    /// is a CloudWatch filter pattern.
     async fn logs(
         &self,
         target: &Target,
-        instance_id: &str,
-        container: &str,
+        source: &LogSource,
         since: Option<Timestamp>,
+        start: Timestamp,
+        pattern: Option<&str>,
     ) -> Result<Vec<LogLine>, BackendError>;
+
+    /// A CloudWatch Live Tail session on a log group: batches of events until the receiver is dropped.
+    async fn live_tail(&self, target: &Target, group: &str) -> Result<Tail, BackendError>;
 
     /// A shell on an instance through Session Manager, running `command` if given.
     fn shell(&self, target: &Target, instance_id: &str, command: Option<&str>) -> Handover;

@@ -1,6 +1,7 @@
 use awsdeck_core::{
     backend::{Backend, DemoBackend},
     guard::Confirmation,
+    model::LogSource,
     profiles::ProfileKind,
     resource::Action,
 };
@@ -473,7 +474,7 @@ fn commands_jump_to_a_list() {
     assert_eq!(app.views.len(), 2, "a new path from the start page");
 
     key(&mut app, KeyCode::Char(':'));
-    keys(&mut app, "lambda");
+    keys(&mut app, "rds");
     key(&mut app, KeyCode::Enter);
     assert!(
         app.notice
@@ -732,8 +733,246 @@ fn shells_and_containers() {
     let effects = keys(&mut app, "l");
     assert!(matches!(
         &requests(&effects)[..],
-        [(_, Request::Logs { container, since: None, .. })] if container == "shop-api-1"
+        [(_, Request::Logs { source: LogSource::Container { container, .. }, since: None, .. })]
+            if container == "shop-api-1"
     ));
+}
+
+// ---------- logs ----------
+
+/// Connected, the log groups open.
+fn log_groups() -> App {
+    let mut app = connected(Options::default());
+    let effects = app.run_command("logs").unwrap();
+    answer(&mut app, &effects);
+    app
+}
+
+fn top_logs(app: &App) -> &LogsView {
+    match app.view() {
+        View::Logs(logs) => logs,
+        other => panic!("not a log: {other:?}"),
+    }
+}
+
+#[test]
+fn enter_on_a_stream_shows_its_events() {
+    let mut app = log_groups();
+    let effects = key(&mut app, KeyCode::Enter);
+    answer(&mut app, &effects);
+    let effects = key(&mut app, KeyCode::Enter);
+    let [
+        (
+            _,
+            Request::Logs {
+                source,
+                since: None,
+                start,
+                pattern: None,
+            },
+        ),
+    ] = &requests(&effects)[..]
+    else {
+        panic!("reads the events: {effects:?}");
+    };
+    assert_eq!(
+        *source,
+        LogSource::CloudWatch {
+            group: "/aws/lambda/shop-image-resize".into(),
+            stream: Some(top_list_item_before(&app)),
+        }
+    );
+    assert_eq!(*start, now() - jiff::SignedDuration::from_mins(30));
+}
+
+/// The stream the events view was opened for: the first of the list below it.
+fn top_list_item_before(app: &App) -> String {
+    match &app.views[app.views.len() - 2] {
+        View::List(list) => list.items[0].id.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_function_shows_the_events_of_its_log_group() {
+    let mut app = connected(Options::default());
+    let effects = app.run_command("lambda").unwrap();
+    answer(&mut app, &effects);
+    let effects = keys(&mut app, "l");
+    assert!(matches!(
+        &requests(&effects)[..],
+        [(_, Request::Logs { source: LogSource::CloudWatch { group, stream: None }, .. })]
+            if group == "/aws/lambda/shop-image-resize"
+    ));
+}
+
+#[test]
+fn a_pattern_and_a_longer_range_read_again() {
+    let mut app = log_groups();
+    keys(&mut app, "l");
+    let view = app.view().id();
+    app.update(Msg::Fetched {
+        generation: app.generation,
+        view,
+        response: Box::new(Response::Logs(Ok(vec![LogLine::parse(
+            "2026-11-30T11:59:00Z hello",
+        )]))),
+    });
+    keys(&mut app, "/ERROR");
+    assert_eq!(top_logs(&app).pattern, "ERROR");
+    let effects = key(&mut app, KeyCode::Enter);
+    let [
+        (
+            _,
+            Request::Logs {
+                since: None,
+                pattern,
+                ..
+            },
+        ),
+    ] = &requests(&effects)[..]
+    else {
+        panic!("from the start, with the pattern: {effects:?}");
+    };
+    assert_eq!(pattern.as_deref(), Some("ERROR"));
+    assert!(top_logs(&app).lines.is_empty());
+
+    let view = app.view().id();
+    app.update(Msg::Fetched {
+        generation: app.generation,
+        view,
+        response: Box::new(Response::Logs(Ok(vec![]))),
+    });
+    let effects = keys(&mut app, "h");
+    let [(_, Request::Logs { start, .. })] = &requests(&effects)[..] else {
+        panic!("further back: {effects:?}");
+    };
+    assert_eq!(*start, now() - jiff::SignedDuration::from_hours(3));
+    // esc clears the pattern before it closes the view
+    app.update(Msg::Fetched {
+        generation: app.generation,
+        view,
+        response: Box::new(Response::Logs(Ok(vec![]))),
+    });
+    key(&mut app, KeyCode::Esc);
+    assert!(top_logs(&app).pattern.is_empty());
+    key(&mut app, KeyCode::Esc);
+    assert!(matches!(app.view(), View::List(_)));
+}
+
+#[test]
+fn a_live_tail_ends_with_its_view() {
+    let mut app = log_groups();
+    let effects = keys(&mut app, "t");
+    let [Effect::Tail { view, group, .. }] = &effects[..] else {
+        panic!("starts a session: {effects:?}");
+    };
+    assert_eq!(group, "/aws/lambda/shop-image-resize");
+    let view = *view;
+    assert!(top_logs(&app).live);
+    assert!(
+        app.notice
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("billed per minute")
+    );
+    assert!(tick(&mut app).is_empty(), "a live tail is not read");
+
+    app.update(Msg::Fetched {
+        generation: app.generation,
+        view,
+        response: Box::new(Response::Tail(Ok(vec![LogLine::parse(
+            "2026-11-30T12:00:00Z START",
+        )]))),
+    });
+    assert_eq!(top_logs(&app).lines.len(), 1);
+
+    assert_eq!(key(&mut app, KeyCode::Esc), [Effect::StopTail { view }]);
+    // events that were on their way when the view closed end the session too
+    let effects = app.update(Msg::Fetched {
+        generation: app.generation,
+        view,
+        response: Box::new(Response::Tail(Ok(vec![]))),
+    });
+    assert_eq!(effects, [Effect::StopTail { view }]);
+}
+
+#[test]
+fn switching_the_profile_ends_a_live_tail() {
+    let mut app = log_groups();
+    let effects = keys(&mut app, "t");
+    let [Effect::Tail { view, .. }] = effects[..] else {
+        panic!("starts a session");
+    };
+    key(&mut app, KeyCode::Char('P'));
+    keys(&mut app, "/stag");
+    let effects = key(&mut app, KeyCode::Enter);
+    assert!(effects.contains(&Effect::StopTail { view }));
+}
+
+#[test]
+fn what_an_action_returns_opens_in_a_window() {
+    let mut app = connected(Options::default());
+    let effects = app.run_command("lambda").unwrap();
+    answer(&mut app, &effects);
+    let item = top_list(&app).selected_item().unwrap().clone();
+    let spec = awsdeck_core::catalog::actions(Kind::LambdaFunctions, &Scope::Region, &item)
+        .into_iter()
+        .find(|spec| spec.action == Action::Invoke)
+        .unwrap();
+    let view = app.view().id();
+    app.update(Msg::Fetched {
+        generation: app.generation,
+        view,
+        response: Box::new(Response::Act {
+            pending: Box::new(Pending {
+                kind: Kind::LambdaFunctions,
+                scope: Scope::Region,
+                item,
+                spec,
+                inputs: vec!["{}".into()],
+                view,
+            }),
+            result: Ok(Outcome {
+                message: "ran".into(),
+                output: Some(("Invoked x".into(), "Status 200".into())),
+                ..Outcome::default()
+            }),
+        }),
+    });
+    let Some(Overlay::Output(output)) = &app.overlay else {
+        panic!("a window");
+    };
+    assert_eq!(output.text, "Status 200");
+    assert_eq!(keys(&mut app, "y"), [Effect::Copy("Status 200".into())]);
+    key(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+}
+
+#[test]
+fn secret_values_are_typed_hidden() {
+    let mut app = connected(Options::default());
+    let effects = app.run_command("ssm").unwrap();
+    answer(&mut app, &effects);
+    select(&mut app, "/acme-shop/prod/DB_PASSWORD");
+    key(&mut app, KeyCode::Char('a'));
+    let Some(Overlay::Actions(menu)) = &app.overlay else {
+        panic!("the menu");
+    };
+    let put = menu
+        .specs
+        .iter()
+        .position(|spec| spec.action == Action::PutValue)
+        .unwrap();
+    for _ in 0..put {
+        key(&mut app, KeyCode::Down);
+    }
+    key(&mut app, KeyCode::Enter);
+    let Some(Overlay::Form(form)) = &app.overlay else {
+        panic!("a form");
+    };
+    assert!(form.pending.spec.fields[0].secret);
 }
 
 #[test]
