@@ -2,7 +2,7 @@
 
 use awsdeck_core::{
     catalog::{self, Column, Width},
-    resource::{SortValue, Tone},
+    resource::{Item, Scope, SortValue, Tone},
 };
 use ratatui::{
     Frame,
@@ -13,7 +13,10 @@ use ratatui::{
 };
 
 use super::{SPINNER, format, tone};
-use crate::app::{App, ListView};
+use crate::{
+    app::{App, ListView, ServiceRow},
+    theme::Theme,
+};
 
 const SPACING: u16 = 2;
 /// Columns that share the rest of the width get at least this much; columns on the right make room for it.
@@ -128,26 +131,8 @@ pub(super) fn render(app: &mut App, list: &mut ListView, frame: &mut Frame, area
     };
 
     let shown = shown_columns(info.columns, inner.width);
-    let widths: Vec<Constraint> = shown
-        .iter()
-        .map(|&index| match info.columns[index].width {
-            Width::Fixed(width) => Constraint::Length(width),
-            Width::Fill => Constraint::Fill(1),
-        })
-        .collect();
-    let header_cells = shown
-        .iter()
-        .map(|&index| (index, &info.columns[index]))
-        .map(|(index, column)| {
-            let arrow = match list.sort {
-                Some((sorted, false)) if sorted == index => " ▲",
-                Some((sorted, true)) if sorted == index => " ▼",
-                _ => "",
-            };
-            Cell::from(format!("{}{arrow}", column.title))
-        });
-    let header =
-        Row::new(header_cells).style(Style::new().fg(theme.muted).add_modifier(Modifier::BOLD));
+    let widths = widths(info.columns, &shown);
+    let header = header(&theme, info.columns, &shown, list.sort);
 
     // where the header cells are, for clicks: the same layout the table uses
     let columns = Layout::horizontal(widths.clone())
@@ -186,32 +171,7 @@ pub(super) fn render(app: &mut App, list: &mut ListView, frame: &mut Frame, area
                 .marked
                 .as_ref()
                 .is_some_and(|m| m.kind == list.kind && m.item.id == item.id);
-            Row::new(
-                shown
-                    .iter()
-                    .filter_map(|&column| item.cells.get(column))
-                    .enumerate()
-                    .map(|(position, cell)| {
-                        // the marked one, for comparing
-                        if marked && position == 0 {
-                            return Cell::from(Span::styled(
-                                format!("◆ {}", cell.text),
-                                Style::new().fg(theme.warning).bold(),
-                            ));
-                        }
-                        let text = match &cell.sort {
-                            SortValue::Time(at) => format::ago(*at, app.now),
-                            _ => cell.text.clone(),
-                        };
-                        let color = tone(&theme, cell.tone);
-                        let style = if cell.tone == Tone::Accent {
-                            Style::new().fg(color).bold()
-                        } else {
-                            Style::new().fg(color)
-                        };
-                        Cell::from(Span::styled(text, style))
-                    }),
-            )
+            item_row(app, item, &shown, marked)
         })
         .collect();
     let table = Table::new(rows, widths)
@@ -239,6 +199,160 @@ pub(super) fn render(app: &mut App, list: &mut ListView, frame: &mut Frame, area
             )),
             line,
         );
+    }
+}
+
+fn widths(columns: &[Column], shown: &[usize]) -> Vec<Constraint> {
+    shown
+        .iter()
+        .map(|&index| match columns[index].width {
+            Width::Fixed(width) => Constraint::Length(width),
+            Width::Fill => Constraint::Fill(1),
+        })
+        .collect()
+}
+
+fn header(
+    theme: &Theme,
+    columns: &[Column],
+    shown: &[usize],
+    sort: Option<(usize, bool)>,
+) -> Row<'static> {
+    let cells = shown.iter().map(|&index| {
+        let arrow = match sort {
+            Some((sorted, false)) if sorted == index => " ▲",
+            Some((sorted, true)) if sorted == index => " ▼",
+            _ => "",
+        };
+        Cell::from(format!("{}{arrow}", columns[index].title))
+    });
+    Row::new(cells).style(Style::new().fg(theme.muted).add_modifier(Modifier::BOLD))
+}
+
+/// An item's cells in the columns shown; the marked one (for comparing) starts with a diamond.
+fn item_row(app: &App, item: &Item, shown: &[usize], marked: bool) -> Row<'static> {
+    let theme = app.theme;
+    Row::new(
+        shown
+            .iter()
+            .filter_map(|&column| item.cells.get(column))
+            .enumerate()
+            .map(|(position, cell)| {
+                if marked && position == 0 {
+                    return Cell::from(Span::styled(
+                        format!("◆ {}", cell.text),
+                        Style::new().fg(theme.warning).bold(),
+                    ));
+                }
+                let text = match &cell.sort {
+                    SortValue::Time(at) => format::ago(*at, app.now),
+                    _ => cell.text.clone(),
+                };
+                let color = tone(&theme, cell.tone);
+                let style = if cell.tone == Tone::Accent {
+                    Style::new().fg(color).bold()
+                } else {
+                    Style::new().fg(color)
+                };
+                Cell::from(Span::styled(text, style))
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// The first page of a kind on the start page, to look at: no selection, no sorting.
+pub(super) fn preview(app: &App, row: &ServiceRow, frame: &mut Frame, area: Rect) {
+    let theme = app.theme;
+    let info = catalog::info(row.kind);
+    let mut title = vec![Span::styled(
+        format!(" {} {} ", info.service, info.title),
+        Style::new().fg(theme.text).bold(),
+    )];
+    match (&row.page, row.loading) {
+        (_, true) => title.push(Span::styled(
+            format!("{} ", SPINNER[app.spinner() % SPINNER.len()]),
+            Style::new().fg(theme.accent),
+        )),
+        (Some(Ok(page)), _) => title.push(Span::styled(
+            format!(
+                "{}{} ",
+                page.items.len(),
+                if page.next.is_some() { "+" } else { "" }
+            ),
+            Style::new().fg(theme.muted),
+        )),
+        _ => {}
+    }
+    let hint = Line::from(vec![
+        Span::styled(" enter", Style::new().fg(theme.accent).bold()),
+        Span::styled(
+            if info.paid {
+                " reads the costs "
+            } else {
+                " opens the list "
+            },
+            Style::new().fg(theme.muted),
+        ),
+    ]);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(theme.border))
+        .title(Line::from(title))
+        .title_bottom(hint.right_aligned())
+        .padding(Padding::horizontal(1));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let muted =
+        |text: &str| Line::from(Span::styled(text.to_owned(), Style::new().fg(theme.muted)));
+    let message: Option<Vec<Line>> = match (&row.page, row.loading) {
+        (None, _) if info.paid => Some(vec![
+            muted("Cost Explorer charges 1 cent for every request, so costs are read only when"),
+            muted("you open them. Answers are kept for 6 hours; r in the list reads them again."),
+        ]),
+        (Some(Err(error)), false) => Some(vec![Line::from(Span::styled(
+            format!("✗ {error}"),
+            Style::new().fg(theme.danger),
+        ))]),
+        (Some(Ok(page)), _) if page.items.is_empty() => Some(vec![muted(&catalog::nothing_here(
+            row.kind,
+            &Scope::Region,
+        ))]),
+        (Some(Ok(_)), _) => None,
+        _ => Some(vec![muted("loading…")]),
+    };
+    let shown = shown_columns(info.columns, inner.width);
+    let widths = widths(info.columns, &shown);
+    let header = header(&theme, info.columns, &shown, None);
+    match (message, &row.page) {
+        (None, Some(Ok(page))) => {
+            let rows: Vec<Row> = page
+                .items
+                .iter()
+                .map(|item| item_row(app, item, &shown, false))
+                .collect();
+            frame.render_widget(
+                Table::new(rows, widths)
+                    .header(header)
+                    .column_spacing(SPACING)
+                    .flex(Flex::Start),
+                inner,
+            );
+        }
+        (message, _) => {
+            let [header_area, body] =
+                Layout::vertical([Constraint::Length(2), Constraint::Fill(1)]).areas(inner);
+            if !info.paid {
+                frame.render_widget(
+                    Table::new(Vec::<Row>::new(), widths)
+                        .header(header)
+                        .column_spacing(SPACING),
+                    header_area,
+                );
+            }
+            let area = if info.paid { inner } else { body };
+            frame.render_widget(Paragraph::new(message.unwrap_or_default()), area);
+        }
     }
 }
 

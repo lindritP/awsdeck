@@ -2,7 +2,7 @@
 source: crates/awsdeck/src/ui/tests.rs
 expression: "draw_sized(&mut app, 100, 8)"
 ---
-" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333          PROTECTED   DEMO  "
+" ◆ awsdeck   acme-prod  ·  eu-central-1 Frankfurt  ·  1111-2222-3333              PROTECTED   DEMO  "
 " Services › CloudWatch Log Groups › logs of /aws/lambda/shop-image-resize                           "
 "╭ Logs · /aws/lambda/shop-image-resize · last 30 min ──────────────────────────────────────────────╮"
 "│ 11:58:01 ERROR could not resize image.png: unsupported format                                    │"

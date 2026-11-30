@@ -2,7 +2,7 @@
 source: crates/awsdeck/src/ui/tests.rs
 expression: "draw_sized(&mut list(\"ec2\"), 80, 12)"
 ---
-" awsdeck  profile acme-prod  region eu-central-1  account 11  PROTECTED   DEMO  "
+" ◆ awsdeck   acme-prod  ·  eu-central-1 Frankfurt  ·  1111-2  PROTECTED   DEMO  "
 " Services › EC2 Instances                                                       "
 "╭ EC2 Instances 4 ─────────────────────────────────────────────────────────────╮"
 "│ NAME                         ID                   STATE          TYPE        │"

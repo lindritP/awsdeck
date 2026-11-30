@@ -2,7 +2,7 @@
 source: crates/awsdeck/src/ui/tests.rs
 expression: draw(&mut app)
 ---
-" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" ◆ awsdeck   acme-prod  ·  eu-central-1 Frankfurt  ·  1111-2222-3333                                  PROTECTED   DEMO  "
 " Services › Route 53 Hosted Zones › acme-shop.example › Records                                                         "
 "╭ acme-shop.example › Records 8 ───────────────────────────────────────────────────────────────────────────────────────╮"
 "│ NAME                                       TYPE    TTL      VALUE                                     ROUTING        │"

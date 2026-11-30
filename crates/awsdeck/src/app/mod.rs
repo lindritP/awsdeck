@@ -30,7 +30,7 @@ pub use self::{
     compare::{CompareView, Marked, Row as CompareRow, rows as compare_rows},
     confirm::Confirm,
     logs::LogsView,
-    views::{DetailsView, ListView, ServicesView, View},
+    views::{DetailsView, ListView, ServiceRow, ServicesView, SidebarLine, View},
 };
 use crate::{
     picker::{Outcome as PickerOutcome, Picker, PickerItem},

@@ -138,7 +138,17 @@ fn draw(app: &mut App) -> TestBackend {
 
 #[test]
 fn services() {
-    insta::assert_snapshot!(draw(&mut connected()));
+    insta::assert_snapshot!(draw_sized(&mut connected(), 120, 36));
+}
+
+#[test]
+fn services_in_a_narrow_terminal() {
+    insta::assert_snapshot!(draw_sized(&mut connected(), 60, 16));
+}
+
+#[test]
+fn welcome_while_connecting() {
+    insta::assert_snapshot!(draw(&mut app()));
 }
 
 #[test]
@@ -361,8 +371,8 @@ fn no_profiles() {
 fn records_where_the_header_and_the_path_are_clickable() {
     let mut app = list("ec2");
     draw(&mut app);
-    assert_eq!(app.areas.profile, Rect::new(10, 0, 17, 1));
-    assert_eq!(app.areas.region, Rect::new(29, 0, 19, 1));
+    assert_eq!(app.areas.profile, Rect::new(13, 0, 9, 1));
+    assert_eq!(app.areas.region, Rect::new(27, 0, 22, 1));
     assert_eq!(app.areas.crumbs.len(), 2);
     assert_eq!(app.areas.crumbs[0], (0, Rect::new(1, 1, 8, 1)));
     assert!(!app.areas.columns.is_empty());
@@ -510,6 +520,7 @@ fn drill(app: &mut App) {
 fn services_with_costs_on_request() {
     let mut app = connected();
     key(&mut app, KeyCode::Char('G'));
+    key(&mut app, KeyCode::Char('k'));
     insta::assert_snapshot!(draw(&mut app));
 }
 

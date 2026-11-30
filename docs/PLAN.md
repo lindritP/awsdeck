@@ -9,7 +9,7 @@ Re-planned on 2026-11-30: awsdeck is a general resource browser in the style of 
 |---|---|
 | Goal | General open-source AWS TUI in the style of k9s: works in any account, no configuration |
 | What sets it apart | Tag views across services (with costs), safety (protected profiles, typed names, read-only, action log), fast and good-looking |
-| Start page | The list of services with the number of resources |
+| Start page | A side bar of the services in groups with the number of resources, the first page of the selected one beside it |
 | Navigation | `:` command line with suggestions and aliases, `/` filter, `enter` drills down (breadcrumbs), `d` details (structured, `J` for the raw AWS JSON), `o`/`O` sort, `space` + `=` compare two resources |
 | Actions | Full set; `a` opens the menu of a resource, frequent ones have their own key. Dangerous ones need confirmation, the resource name typed on protected profiles |
 | Large accounts | Pages of up to 1000 items, the next page loads when the list is scrolled to its end |
@@ -104,6 +104,11 @@ crates/awsdeck/          the TUI
   removed or the account or region changes, so one resource can be compared with several.
 - **Polish**: JSON (policy documents, raw JSON, outputs) is indented, wrapped and coloured everywhere; a `Deny` is
   red.
+- **Start page** (decided with the owner after 0.6): a side bar with the kinds in groups (Compute, Storage & Data,
+  Network, Operations, Security, Account) and their counts, and beside it the first page of the selected kind, which
+  the start page reads anyway to count. `enter` opens that list in the full width at once with this page and reads
+  it again. Below 90 columns the side bar takes the whole width. The header is a bar (red for a protected profile);
+  while the credentials are checked a welcome screen shows where awsdeck connects to.
 
 ## Testing
 

@@ -41,11 +41,10 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     render_crumbs(app, frame, crumbs);
     app.areas.rows = Rect::default();
     app.areas.columns.clear();
-    let usable = matches!(
-        app.session.as_ref().map(|s| &s.status),
-        Some(Status::Connected(_) | Status::Checking | Status::LoggingIn)
-    );
-    if usable {
+    let status = app.session.as_ref().map(|s| &s.status);
+    if matches!(status, Some(Status::Checking | Status::LoggingIn)) {
+        render_welcome(app, frame, body);
+    } else if matches!(status, Some(Status::Connected(_))) {
         // taken out while drawing: lists keep their scroll position, and `app.areas` changes
         let mut view = app.views.pop().expect("the service list is always there");
         match &mut view {
@@ -93,17 +92,33 @@ pub(super) fn tone(theme: &Theme, tone: awsdeck_core::resource::Tone) -> Color {
     }
 }
 
+/// A bar across the top: the logo, profile, region and account; red for a protected profile.
 fn render_header(app: &mut App, frame: &mut Frame, area: Rect) {
     let theme = app.theme;
-    let mut badges = Vec::new();
-    if app
+    let protected = app
         .session
         .as_ref()
-        .is_some_and(|s| app.is_protected(&s.profile))
-    {
+        .is_some_and(|s| app.is_protected(&s.profile));
+    let (background, foreground) = if protected {
+        (theme.danger, theme.on_accent)
+    } else {
+        (theme.surface, theme.on_surface)
+    };
+    frame.render_widget(
+        Block::new().style(Style::new().bg(background).fg(foreground)),
+        area,
+    );
+    let plain = Style::new().fg(foreground);
+    let strong = plain.add_modifier(Modifier::BOLD);
+
+    let mut badges = Vec::new();
+    if protected {
         badges.extend([
             Span::raw(" "),
-            Span::styled(" PROTECTED ", theme.badge(theme.danger)),
+            Span::styled(
+                " PROTECTED ",
+                Style::new().fg(theme.danger).bg(theme.on_accent).bold(),
+            ),
         ]);
     }
     if app.read_only {
@@ -124,62 +139,92 @@ fn render_header(app: &mut App, frame: &mut Frame, area: Rect) {
     frame.render_widget(Line::from(badges), badges_area);
 
     let mut spans = vec![
-        Span::styled(" awsdeck ", theme.badge(theme.accent)),
-        Span::raw(" "),
+        Span::styled(" ◆ awsdeck ", theme.badge(theme.accent)),
+        Span::raw("  "),
     ];
     app.areas.profile = Rect::default();
     app.areas.region = Rect::default();
+    let separator = || Span::styled("  ·  ", plain);
 
     if let Some(session) = &app.session {
-        let protected = app.is_protected(&session.profile);
-        let profile_style = if protected {
-            Style::new().fg(theme.danger).bold()
-        } else {
-            Style::new().fg(theme.text).bold()
-        };
         let x = area.x + width(&spans);
-        let profile = [
-            Span::styled("profile ", Style::new().fg(theme.muted)),
-            Span::styled(session.profile.clone(), profile_style),
-        ];
+        let profile = [Span::styled(session.profile.clone(), strong)];
         app.areas.profile = Rect::new(x, area.y, width(&profile), 1);
         spans.extend(profile);
-        spans.push(Span::raw("  "));
+        spans.push(separator());
 
         let x = area.x + width(&spans);
-        let region = [
-            Span::styled("region ", Style::new().fg(theme.muted)),
-            Span::styled(session.region.clone(), Style::new().fg(theme.text)),
-        ];
+        let mut region = vec![Span::styled(session.region.clone(), strong)];
+        if let Some(name) = regions::name(&session.region) {
+            region.push(Span::styled(format!(" {name}"), plain));
+        }
         app.areas.region = Rect::new(x, area.y, width(&region), 1);
         spans.extend(region);
-        spans.push(Span::raw("  "));
+        spans.push(separator());
 
         match &session.status {
             Status::Connected(identity) => {
-                spans.push(Span::styled("account ", Style::new().fg(theme.muted)));
-                spans.push(Span::styled(
-                    account(&identity.account),
-                    Style::new().fg(theme.text),
-                ));
+                spans.push(Span::styled(account(&identity.account), plain))
             }
-            Status::Checking | Status::LoggingIn => spans.push(Span::styled(
-                SPINNER[app.spinner() % SPINNER.len()],
-                Style::new().fg(theme.accent),
-            )),
-            Status::LoginRequired => spans.push(Span::styled(
-                "● login required",
-                Style::new().fg(theme.warning),
-            )),
-            Status::Failed(_) => spans.push(Span::styled(
-                "● no credentials",
-                Style::new().fg(theme.danger),
-            )),
+            Status::Checking | Status::LoggingIn => {
+                spans.push(Span::styled(SPINNER[app.spinner() % SPINNER.len()], strong))
+            }
+            Status::LoginRequired => spans.push(Span::styled("● login required", strong)),
+            Status::Failed(_) => spans.push(Span::styled("● no credentials", strong)),
         }
     } else {
-        spans.push(Span::styled("no profile", Style::new().fg(theme.muted)));
+        spans.push(Span::styled("no profile", plain));
     }
     frame.render_widget(Line::from(spans), area);
+}
+
+/// While the credentials are checked: the logo and where it connects to.
+fn render_welcome(app: &App, frame: &mut Frame, area: Rect) {
+    const LOGO: [&str; 3] = [
+        "┌─┐┬ ┬┌─┐┌┬┐┌─┐┌─┐┬┌─",
+        "├─┤│││└─┐ ││├┤ │  ├┴┐",
+        "┴ ┴└┴┘└─┘─┴┘└─┘└─┘┴ ┴",
+    ];
+    let theme = app.theme;
+    let mut lines: Vec<Line> = LOGO
+        .iter()
+        .map(|line| Line::from(Span::styled(*line, Style::new().fg(theme.accent).bold())))
+        .collect();
+    lines.push(Line::default());
+    if let Some(session) = &app.session {
+        let doing = match session.status {
+            Status::LoggingIn => "logging in to ",
+            _ => "connecting to ",
+        };
+        let mut status = vec![
+            Span::styled(
+                format!("{} ", SPINNER[app.spinner() % SPINNER.len()]),
+                Style::new().fg(theme.accent),
+            ),
+            Span::styled(doing, Style::new().fg(theme.muted)),
+            Span::styled(session.profile.clone(), Style::new().fg(theme.text).bold()),
+            Span::styled(" · ", Style::new().fg(theme.muted)),
+            Span::styled(session.region.clone(), Style::new().fg(theme.text)),
+        ];
+        if let Some(name) = regions::name(&session.region) {
+            status.push(Span::styled(
+                format!(" {name}"),
+                Style::new().fg(theme.muted),
+            ));
+        }
+        lines.push(Line::from(status));
+    }
+    lines.push(Line::default());
+    lines.push(Line::from(vec![
+        Span::styled(":", Style::new().fg(theme.accent).bold()),
+        Span::styled(" jumps to any list   ", Style::new().fg(theme.muted)),
+        Span::styled("?", Style::new().fg(theme.accent).bold()),
+        Span::styled(" shows every key", Style::new().fg(theme.muted)),
+    ]));
+    let [area] = Layout::vertical([Constraint::Length(lines.len() as u16)])
+        .flex(Flex::Center)
+        .areas(area);
+    frame.render_widget(Paragraph::new(lines).centered(), area);
 }
 
 /// `Services › EC2 Instances › shop-web-1 › Security Groups`, each part clickable.
@@ -384,8 +429,10 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
             }
         },
         (None, View::Services(_)) => {
-            add("enter", "open");
-            add(":", "jump");
+            if app.identity().is_some() {
+                add("enter", "open");
+                add(":", "jump");
+            }
             add("P", "profile");
             add("R", "region");
             add("?", "help");

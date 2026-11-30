@@ -387,7 +387,62 @@ fn the_start_page_counts_every_kind_once_connected() {
     let View::Services(services) = app.view() else {
         panic!("the start page");
     };
-    assert_eq!(services.rows[0].count, Some(Ok((4, false))));
+    let Some(Ok(page)) = &services.rows[0].page else {
+        panic!("the first page of instances");
+    };
+    assert_eq!((page.items.len(), page.next.is_some()), (4, false));
+}
+
+#[test]
+fn the_start_page_has_every_kind_once_in_a_group() {
+    let kinds: Vec<Kind> = super::views::GROUPS
+        .iter()
+        .flat_map(|(_, kinds)| kinds.iter().copied())
+        .collect();
+    for info in awsdeck_core::catalog::top_level() {
+        assert_eq!(
+            kinds.iter().filter(|kind| **kind == info.kind).count(),
+            1,
+            "{:?}",
+            info.kind
+        );
+    }
+    assert_eq!(kinds.len(), awsdeck_core::catalog::top_level().count());
+}
+
+#[test]
+fn a_list_from_the_start_page_shows_its_first_page_at_once_and_reads_it_again() {
+    let mut app = connected(Options::default());
+    let effects = key(&mut app, KeyCode::Enter);
+    assert_eq!(top_list(&app).kind, Kind::Ec2Instances);
+    assert_eq!(top_list(&app).items.len(), 4, "what the preview showed");
+    assert!(top_list(&app).loading);
+    let [(Kind::Ec2Instances, Scope::Region, None)] = &list_requests(&effects)[..] else {
+        panic!("the first page again");
+    };
+}
+
+#[test]
+fn the_side_bar_puts_each_group_above_its_rows() {
+    let mut app = connected(Options::default());
+    let View::Services(services) = app.view() else {
+        panic!("the start page");
+    };
+    let lines = services.lines();
+    assert_eq!(lines[0], SidebarLine::Group("Compute"));
+    assert_eq!(lines[1], SidebarLine::Row(0));
+    let groups = lines
+        .iter()
+        .filter(|line| matches!(line, SidebarLine::Group(_)))
+        .count();
+    assert_eq!(groups, super::views::GROUPS.len());
+    assert_eq!(lines.len(), services.rows.len() + groups);
+    // the last row
+    key(&mut app, KeyCode::Char('G'));
+    let View::Services(services) = app.view() else {
+        panic!("the start page");
+    };
+    assert_eq!(services.rows[services.selected].kind, Kind::TagKeys);
 }
 
 #[test]
@@ -875,7 +930,7 @@ fn costs_are_read_only_when_opened_and_again_only_on_request() {
     };
     for row in &services.rows {
         let paid = awsdeck_core::catalog::info(row.kind).paid;
-        assert_eq!(row.loading || row.count.is_some(), !paid, "{:?}", row.kind);
+        assert_eq!(row.loading || row.page.is_some(), !paid, "{:?}", row.kind);
     }
     let fresh = |effects: &[Effect]| {
         requests(effects)

@@ -2,7 +2,7 @@
 source: crates/awsdeck/src/ui/tests.rs
 expression: "draw_sized(&mut app, 90, 10)"
 ---
-" awsdeck  no profile                                                                      "
+" ◆ awsdeck   no profile                                                                   "
 " Services                                                                                 "
 "                                                                                          "
 "  ╭ Session ───────────────────────────────────────────────────────────────────────────╮  "
@@ -11,4 +11,4 @@ expression: "draw_sized(&mut app, 90, 10)"
 "  │  Set one up with `aws configure sso`, then start awsdeck again.                    │  "
 "  │                                                                                    │  "
 "  ╰────────────────────────────────────────────────────────────────────────────────────╯  "
-" enter open  : jump  P profile  R region  ? help  q quit                                  "
+" P profile  R region  ? help  q quit                                                      "

@@ -74,11 +74,65 @@ impl View {
     }
 }
 
+/// The start page in groups, each with its kinds in order.
+pub const GROUPS: [(&str, &[Kind]); 6] = [
+    (
+        "Compute",
+        &[
+            Kind::Ec2Instances,
+            Kind::LambdaFunctions,
+            Kind::EcsClusters,
+            Kind::EcrRepositories,
+        ],
+    ),
+    (
+        "Storage & Data",
+        &[
+            Kind::S3Buckets,
+            Kind::Ec2Volumes,
+            Kind::RdsInstances,
+            Kind::BackupVaults,
+            Kind::BackupJobs,
+        ],
+    ),
+    (
+        "Network",
+        &[
+            Kind::Ec2SecurityGroups,
+            Kind::Ec2Addresses,
+            Kind::Route53Zones,
+        ],
+    ),
+    (
+        "Operations",
+        &[
+            Kind::LogGroups,
+            Kind::SsmParameters,
+            Kind::SsmDocuments,
+            Kind::SsmCommands,
+        ],
+    ),
+    (
+        "Security",
+        &[Kind::IamUsers, Kind::IamRoles, Kind::IamPolicies],
+    ),
+    (
+        "Account",
+        &[
+            Kind::CostMonths,
+            Kind::CostServices,
+            Kind::CostTags,
+            Kind::TagKeys,
+        ],
+    ),
+];
+
 #[derive(Debug)]
 pub struct ServiceRow {
+    pub group: &'static str,
     pub kind: Kind,
-    /// How many there are, and whether there are more than one page.
-    pub count: Option<Result<(usize, bool), String>>,
+    /// The first page: how many there are, and what the preview shows.
+    pub page: Option<Result<Page, String>>,
     pub loading: bool,
 }
 
@@ -87,22 +141,48 @@ pub struct ServicesView {
     pub id: u64,
     pub rows: Vec<ServiceRow>,
     pub selected: usize,
+    /// The first line of the side bar on screen, kept while drawing.
+    pub offset: usize,
 }
 
 impl ServicesView {
     pub fn new(id: u64) -> Self {
         Self {
             id,
-            rows: catalog::top_level()
-                .map(|info| ServiceRow {
-                    kind: info.kind,
-                    count: None,
-                    loading: false,
+            rows: GROUPS
+                .iter()
+                .flat_map(|(group, kinds)| {
+                    kinds.iter().map(|&kind| ServiceRow {
+                        group,
+                        kind,
+                        page: None,
+                        loading: false,
+                    })
                 })
                 .collect(),
             selected: 0,
+            offset: 0,
         }
     }
+
+    /// The lines of the side bar: each group's title, then its rows.
+    pub fn lines(&self) -> Vec<SidebarLine> {
+        let mut lines = Vec::new();
+        for (index, row) in self.rows.iter().enumerate() {
+            if index == 0 || self.rows[index - 1].group != row.group {
+                lines.push(SidebarLine::Group(row.group));
+            }
+            lines.push(SidebarLine::Row(index));
+        }
+        lines
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarLine {
+    Group(&'static str),
+    /// Index into [`ServicesView::rows`].
+    Row(usize),
 }
 
 #[derive(Debug)]
@@ -314,7 +394,7 @@ impl App {
             View::Services(services) => {
                 // paid lists are read only when opened
                 for row in services.rows.iter_mut().filter(|row| {
-                    row.count.is_none() && !row.loading && !catalog::info(row.kind).paid
+                    row.page.is_none() && !row.loading && !catalog::info(row.kind).paid
                 }) {
                     row.loading = true;
                     requests.push(Request::List {
@@ -414,8 +494,7 @@ impl App {
                     Some(View::Services(services)) => {
                         if let Some(row) = services.rows.iter_mut().find(|row| row.kind == kind) {
                             row.loading = false;
-                            row.count =
-                                Some(result.map(|page| (page.items.len(), page.next.is_some())));
+                            row.page = Some(result);
                         }
                     }
                     Some(View::List(list)) => list.finish(continued, result, tick),
@@ -527,7 +606,7 @@ impl App {
         match self.view_mut() {
             View::Services(services) => {
                 for row in &mut services.rows {
-                    row.count = None;
+                    row.page = None;
                     row.loading = false;
                 }
             }
@@ -570,12 +649,34 @@ impl App {
             KeyCode::Char('g') | KeyCode::Home => services.selected = 0,
             KeyCode::Char('G') | KeyCode::End => services.selected = last,
             KeyCode::Enter => {
-                let kind = services.rows[services.selected].kind;
-                return self.open_list(kind, Scope::Region, None);
+                let selected = services.selected;
+                return self.open_service(selected);
             }
             _ => {}
         }
         vec![]
+    }
+
+    /// Opens the list of a row of the start page, at once with the page it has; the list reads it again.
+    fn open_service(&mut self, index: usize) -> Vec<Effect> {
+        let View::Services(services) = self.view() else {
+            return vec![];
+        };
+        let Some(row) = services.rows.get(index) else {
+            return vec![];
+        };
+        let kind = row.kind;
+        let items = match &row.page {
+            Some(Ok(page)) => Some(page.items.clone()),
+            _ => None,
+        };
+        let id = self.new_view_id();
+        let mut list = ListView::new(id, kind, Scope::Region, None);
+        if let Some(items) = items {
+            list.items = items;
+            list.loaded = true;
+        }
+        self.push(View::List(list))
     }
 
     pub(super) fn open_list(
@@ -739,11 +840,10 @@ impl App {
             (View::Services(services), MouseEventKind::Down(MouseButton::Left))
                 if rows.contains(position) =>
             {
-                let row = usize::from(position.y - rows.y);
-                if row < services.rows.len() {
+                let line = services.offset + usize::from(position.y - rows.y);
+                if let Some(SidebarLine::Row(row)) = services.lines().get(line).copied() {
                     if services.selected == row {
-                        let kind = services.rows[row].kind;
-                        return self.open_list(kind, Scope::Region, None);
+                        return self.open_service(row);
                     }
                     services.selected = row;
                 }
