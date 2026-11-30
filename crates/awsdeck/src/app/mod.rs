@@ -249,6 +249,8 @@ pub struct Areas {
     pub list: Rect,
     /// The rows of the table in the view.
     pub rows: Rect,
+    /// The rows of the side bar.
+    pub sidebar: Rect,
     /// The header cells of the table, by column.
     pub columns: Vec<(usize, Rect)>,
     /// The parts of the breadcrumbs, by depth in the stack.
@@ -269,6 +271,8 @@ pub struct App {
     /// Marked with `space`, to compare with another one.
     pub marked: Option<Marked>,
     pub notice: Option<Notice>,
+    /// The start page's side bar beside the other views too; `b` switches it.
+    pub sidebar: bool,
     pub should_quit: bool,
     pub areas: Areas,
     pub now: Timestamp,
@@ -296,6 +300,7 @@ impl App {
             theme: options.theme.unwrap_or(theme::TERMINAL),
             read_only: options.read_only,
             demo: options.demo,
+            sidebar: true,
             config: options.config,
             profiles: options.profiles,
             session: None,
@@ -532,6 +537,16 @@ impl App {
             KeyCode::Char('T') => {
                 self.theme = theme::next(&self.theme);
                 self.notify(NoticeKind::Info, format!("Theme: {}", self.theme.name));
+            }
+            KeyCode::Char('b') => {
+                self.sidebar = !self.sidebar;
+                let text = if self.sidebar {
+                    "Side bar shown beside every view"
+                } else {
+                    "Side bar only on the start page"
+                };
+                self.notify(NoticeKind::Info, text.into());
+                return Some(self.poll());
             }
             _ => return None,
         }

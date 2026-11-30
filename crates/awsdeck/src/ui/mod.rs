@@ -8,7 +8,7 @@ mod logs;
 mod services;
 mod text;
 
-use awsdeck_core::{catalog, guard::Confirmation, regions};
+use awsdeck_core::{catalog, guard::Confirmation, regions, resource::Scope};
 use ratatui::{
     Frame,
     layout::{Constraint, Flex, Layout, Rect},
@@ -40,19 +40,37 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     render_header(app, frame, header);
     render_crumbs(app, frame, crumbs);
     app.areas.rows = Rect::default();
+    app.areas.sidebar = Rect::default();
     app.areas.columns.clear();
     let status = app.session.as_ref().map(|s| &s.status);
     if matches!(status, Some(Status::Checking | Status::LoggingIn)) {
         render_welcome(app, frame, body);
     } else if matches!(status, Some(Status::Connected(_))) {
+        // the list opened from the start page, marked in the side bar
+        let current = match app.views.get(1) {
+            Some(View::List(list)) if list.scope == Scope::Region => Some(list.kind),
+            _ => None,
+        };
         // taken out while drawing: lists keep their scroll position, and `app.areas` changes
         let mut view = app.views.pop().expect("the service list is always there");
+        let mut main = body;
+        if app.sidebar
+            && let Some((sidebar, rest)) = services::split(body)
+            && let Some(View::Services(_)) = app.views.first()
+        {
+            let View::Services(mut root) = app.views.remove(0) else {
+                unreachable!("checked above");
+            };
+            services::render_sidebar(app, &mut root, current, frame, sidebar);
+            app.views.insert(0, View::Services(root));
+            main = rest;
+        }
         match &mut view {
             View::Services(services) => services::render(app, services, frame, body),
-            View::List(list) => list::render(app, list, frame, body),
-            View::Details(details) => details::render(app, details, frame, body),
-            View::Logs(logs) => logs::render(app, logs, frame, body),
-            View::Compare(compare) => compare::render(app, compare, frame, body),
+            View::List(list) => list::render(app, list, frame, main),
+            View::Details(details) => details::render(app, details, frame, main),
+            View::Logs(logs) => logs::render(app, logs, frame, main),
+            View::Compare(compare) => compare::render(app, compare, frame, main),
         }
         app.views.push(view);
     } else {
@@ -612,6 +630,7 @@ fn render_help(app: &mut App, frame: &mut Frame, area: Rect) {
         ("Anywhere", ""),
         ("P / R", "profile / region (or click them in the header)"),
         ("L", "log in (SSO profiles, runs aws sso login)"),
+        ("b", "side bar beside every view, on / off"),
         ("T", "next theme"),
         ("q", "back; quits on the start page (Ctrl+C anywhere)"),
     ];

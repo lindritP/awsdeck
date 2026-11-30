@@ -165,6 +165,23 @@ impl ServicesView {
         }
     }
 
+    /// The first page of every kind not read yet; paid lists are read only when opened.
+    fn count(&mut self) -> Vec<Request> {
+        self.rows
+            .iter_mut()
+            .filter(|row| row.page.is_none() && !row.loading && !catalog::info(row.kind).paid)
+            .map(|row| {
+                row.loading = true;
+                Request::List {
+                    kind: row.kind,
+                    scope: Scope::Region,
+                    token: None,
+                    fresh: false,
+                }
+            })
+            .collect()
+    }
+
     /// The lines of the side bar: each group's title, then its rows.
     pub fn lines(&self) -> Vec<SidebarLine> {
         let mut lines = Vec::new();
@@ -391,20 +408,7 @@ impl App {
         let id = view.id();
         let mut requests = Vec::new();
         match view {
-            View::Services(services) => {
-                // paid lists are read only when opened
-                for row in services.rows.iter_mut().filter(|row| {
-                    row.page.is_none() && !row.loading && !catalog::info(row.kind).paid
-                }) {
-                    row.loading = true;
-                    requests.push(Request::List {
-                        kind: row.kind,
-                        scope: Scope::Region,
-                        token: None,
-                        fresh: false,
-                    });
-                }
-            }
+            View::Services(services) => requests.extend(services.count()),
             View::List(list) => {
                 // reload, unless more pages were loaded: they would be lost
                 let reload = !list.loaded || (list.next.is_none() && tick >= list.next_due);
@@ -467,7 +471,7 @@ impl App {
                 }
             }
         }
-        requests
+        let mut effects: Vec<Effect> = requests
             .into_iter()
             .map(|request| Effect::Fetch {
                 generation,
@@ -475,7 +479,21 @@ impl App {
                 target: target.clone(),
                 request: Box::new(request),
             })
-            .collect()
+            .collect();
+        // the side bar beside another view counts too, e.g. when awsdeck starts with a list
+        if self.sidebar
+            && self.views.len() > 1
+            && let Some(View::Services(services)) = self.views.first_mut()
+        {
+            let id = services.id;
+            effects.extend(services.count().into_iter().map(|request| Effect::Fetch {
+                generation,
+                view: id,
+                target: target.clone(),
+                request: Box::new(request),
+            }));
+        }
+        effects
     }
 
     pub(super) fn on_response(&mut self, view: u64, response: Response) -> Vec<Effect> {
@@ -657,6 +675,39 @@ impl App {
         vec![]
     }
 
+    /// A click on a row of the side bar selects it; on the start page a second click, elsewhere the first opens it.
+    fn on_sidebar_mouse(&mut self, mouse: MouseEvent) -> Vec<Effect> {
+        let on_start_page = self.views.len() == 1;
+        let area = self.areas.sidebar;
+        let Some(View::Services(services)) = self.views.first_mut() else {
+            return vec![];
+        };
+        match mouse.kind {
+            MouseEventKind::ScrollDown if on_start_page => {
+                services.selected =
+                    (services.selected + 1).min(services.rows.len().saturating_sub(1));
+            }
+            MouseEventKind::ScrollUp if on_start_page => {
+                services.selected = services.selected.saturating_sub(1);
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                let line = services.offset + usize::from(mouse.row - area.y);
+                let Some(SidebarLine::Row(row)) = services.lines().get(line).copied() else {
+                    return vec![];
+                };
+                let again = services.selected == row;
+                services.selected = row;
+                if again || !on_start_page {
+                    let mut effects = self.truncate_views(1);
+                    effects.extend(self.open_service(row));
+                    return effects;
+                }
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
     /// Opens the list of a row of the start page, at once with the page it has; the list reads it again.
     fn open_service(&mut self, index: usize) -> Vec<Effect> {
         let View::Services(services) = self.view() else {
@@ -822,6 +873,9 @@ impl App {
 
     pub(super) fn on_view_mouse(&mut self, mouse: MouseEvent) -> Vec<Effect> {
         let position = Position::new(mouse.column, mouse.row);
+        if self.areas.sidebar.contains(position) {
+            return self.on_sidebar_mouse(mouse);
+        }
         let rows = self.areas.rows;
         let column = self
             .areas
@@ -836,17 +890,6 @@ impl App {
             }
             (View::Services(services), MouseEventKind::ScrollUp) => {
                 services.selected = services.selected.saturating_sub(1);
-            }
-            (View::Services(services), MouseEventKind::Down(MouseButton::Left))
-                if rows.contains(position) =>
-            {
-                let line = services.offset + usize::from(position.y - rows.y);
-                if let Some(SidebarLine::Row(row)) = services.lines().get(line).copied() {
-                    if services.selected == row {
-                        return self.open_service(row);
-                    }
-                    services.selected = row;
-                }
             }
             (View::List(list), MouseEventKind::ScrollDown) => {
                 list.move_by(1);

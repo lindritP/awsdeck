@@ -1,6 +1,6 @@
 //! The start page: the kinds of resources in groups with how many there are, and the first page of the selected one.
 
-use awsdeck_core::catalog;
+use awsdeck_core::{catalog, resource::Kind};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -14,26 +14,42 @@ use crate::app::{App, ServiceRow, ServicesView, SidebarLine};
 
 /// Room for `CloudWatch Log Groups` and a count.
 const SIDEBAR: u16 = 34;
-/// Narrower than this, the side bar takes the whole width.
-const PREVIEW_FROM: u16 = 90;
+/// Narrower than this, the side bar is only on the start page, and takes its whole width.
+const BESIDE_FROM: u16 = 90;
+
+/// The side bar and the rest, if there is room for both.
+pub(super) fn split(area: Rect) -> Option<(Rect, Rect)> {
+    (area.width >= BESIDE_FROM).then(|| {
+        let [sidebar, rest] =
+            Layout::horizontal([Constraint::Length(SIDEBAR), Constraint::Fill(1)]).areas(area);
+        (sidebar, rest)
+    })
+}
 
 pub(super) fn render(app: &mut App, services: &mut ServicesView, frame: &mut Frame, area: Rect) {
-    let (sidebar, preview) = if area.width >= PREVIEW_FROM {
-        let [sidebar, preview] =
-            Layout::horizontal([Constraint::Length(SIDEBAR), Constraint::Fill(1)]).areas(area);
-        (sidebar, Some(preview))
-    } else {
-        (area, None)
+    let Some((sidebar, preview)) = split(area) else {
+        render_sidebar(app, services, None, frame, area);
+        return;
     };
-    render_sidebar(app, services, frame, sidebar);
-    if let Some(preview) = preview
-        && let Some(row) = services.rows.get(services.selected)
-    {
+    render_sidebar(app, services, None, frame, sidebar);
+    if let Some(row) = services.rows.get(services.selected) {
         list::preview(app, row, frame, preview);
     }
 }
 
-fn render_sidebar(app: &mut App, services: &mut ServicesView, frame: &mut Frame, area: Rect) {
+/// The side bar: on the start page with the selected row, beside another view with the kind open there (`current`).
+pub(super) fn render_sidebar(
+    app: &mut App,
+    services: &mut ServicesView,
+    current: Option<Kind>,
+    frame: &mut Frame,
+    area: Rect,
+) {
+    let focused = current.is_none();
+    let highlighted = match current {
+        None => Some(services.selected),
+        Some(kind) => services.rows.iter().position(|row| row.kind == kind),
+    };
     let theme = app.theme;
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -42,13 +58,12 @@ fn render_sidebar(app: &mut App, services: &mut ServicesView, frame: &mut Frame,
         .padding(Padding::horizontal(1));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    app.areas.rows = inner;
+    app.areas.sidebar = inner;
 
     let lines = services.lines();
     let height = usize::from(inner.height).max(1);
-    let selected = lines
-        .iter()
-        .position(|line| *line == SidebarLine::Row(services.selected))
+    let selected = highlighted
+        .and_then(|row| lines.iter().position(|line| *line == SidebarLine::Row(row)))
         .unwrap_or(0);
     // a group's title stays in sight above its first row
     let top = match selected.checked_sub(1).map(|above| lines[above]) {
@@ -74,7 +89,8 @@ fn render_sidebar(app: &mut App, services: &mut ServicesView, frame: &mut Frame,
             SidebarLine::Row(index) => row_line(
                 app,
                 &services.rows[index],
-                index == services.selected,
+                highlighted == Some(index),
+                focused,
                 width,
             ),
         })
@@ -82,8 +98,15 @@ fn render_sidebar(app: &mut App, services: &mut ServicesView, frame: &mut Frame,
     frame.render_widget(Paragraph::new(text), inner);
 }
 
-/// `› EC2 Instances      4`: the service muted, the count on the right.
-fn row_line(app: &App, row: &ServiceRow, selected: bool, width: usize) -> Line<'static> {
+/// `› EC2 Instances      4`: the service muted, the count on the right. The selected row is highlighted while the
+/// side bar has the keys, else only marked.
+fn row_line(
+    app: &App,
+    row: &ServiceRow,
+    selected: bool,
+    focused: bool,
+    width: usize,
+) -> Line<'static> {
     let theme = app.theme;
     let info = catalog::info(row.kind);
     let count = match (&row.page, row.loading) {
@@ -118,9 +141,9 @@ fn row_line(app: &App, row: &ServiceRow, selected: bool, width: usize) -> Line<'
         Span::raw(gap),
         count,
     ]);
-    if selected {
-        line.patch_style(theme.selection.add_modifier(Modifier::BOLD))
-    } else {
-        line
+    match (selected, focused) {
+        (true, true) => line.patch_style(theme.selection.add_modifier(Modifier::BOLD)),
+        (true, false) => line.patch_style(Style::new().add_modifier(Modifier::BOLD)),
+        _ => line,
     }
 }

@@ -147,6 +147,35 @@ fn services_in_a_narrow_terminal() {
 }
 
 #[test]
+fn instances_without_the_side_bar() {
+    let mut app = list("ec2");
+    key(&mut app, KeyCode::Char('b'));
+    app.notice = None;
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn a_click_in_the_side_bar_opens_that_list() {
+    let mut app = list("s3");
+    draw(&mut app);
+    let area = app.areas.sidebar;
+    assert!(!area.is_empty());
+    // the first line is the group, the second EC2 Instances
+    let effects = app.update(Msg::Mouse(crossterm::event::MouseEvent {
+        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        column: area.x + 2,
+        row: area.y + 1,
+        modifiers: KeyModifiers::NONE,
+    }));
+    answer(&mut app, effects);
+    assert_eq!(app.views.len(), 2);
+    let View::List(list) = app.view() else {
+        panic!("a list");
+    };
+    assert_eq!(list.kind, Kind::Ec2Instances);
+}
+
+#[test]
 fn welcome_while_connecting() {
     insta::assert_snapshot!(draw(&mut app()));
 }

@@ -43,6 +43,7 @@ and shells (`aws ssm start-session` and `aws ecs execute-command`, which also ne
 | `esc` | back (or click a part of the path at the top) |
 | `P` / `R` | profile / region (or click them in the header) |
 | `L` | log in (SSO profiles) |
+| `b` | side bar of the services beside every view, on / off (click a service to open it) |
 | `T` | next theme |
 | `?` | all keys |
 | `q` | back; quits on the start page (`Ctrl+C` anywhere) |

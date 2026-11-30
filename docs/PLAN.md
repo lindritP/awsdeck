@@ -106,8 +106,9 @@ crates/awsdeck/          the TUI
   red.
 - **Start page** (decided with the owner after 0.6): a side bar with the kinds in groups (Compute, Storage & Data,
   Network, Operations, Security, Account) and their counts, and beside it the first page of the selected kind, which
-  the start page reads anyway to count. `enter` opens that list in the full width at once with this page and reads
-  it again. Below 90 columns the side bar takes the whole width. The header is a bar (red for a protected profile);
+  the start page reads anyway to count. `enter` opens that list at once with this page and reads it again. The side
+  bar stays beside every view (the list open from it marked, a click opens another); `b` switches that off and on,
+  for lists that need the width. Below 90 columns it is only on the start page and takes its whole width. The header is a bar (red for a protected profile);
   while the credentials are checked a welcome screen shows where awsdeck connects to.
 
 ## Testing

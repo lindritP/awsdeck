@@ -682,7 +682,7 @@ pub const KINDS: &[KindInfo] = &[
     },
     KindInfo {
         kind: Kind::TagKeys,
-        service: "Tags",
+        service: "Tag",
         title: "Keys",
         aliases: &["tag", "tags"],
         columns: &[fill("KEY")],
@@ -693,7 +693,7 @@ pub const KINDS: &[KindInfo] = &[
     },
     KindInfo {
         kind: Kind::TagValues,
-        service: "Tags",
+        service: "Tag",
         title: "Values",
         aliases: &["tag-values"],
         columns: &[fill("VALUE")],
@@ -704,7 +704,7 @@ pub const KINDS: &[KindInfo] = &[
     },
     KindInfo {
         kind: Kind::TaggedResources,
-        service: "Tags",
+        service: "Tag",
         title: "Resources",
         aliases: &["tagged"],
         columns: &[

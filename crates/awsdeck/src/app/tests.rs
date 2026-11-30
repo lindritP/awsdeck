@@ -423,6 +423,55 @@ fn a_list_from_the_start_page_shows_its_first_page_at_once_and_reads_it_again() 
 }
 
 #[test]
+fn b_switches_the_side_bar_beside_other_views() {
+    let mut app = instances(Options::default());
+    assert!(app.sidebar);
+    key(&mut app, KeyCode::Char('b'));
+    assert!(!app.sidebar);
+    assert_eq!(top_list(&app).kind, Kind::Ec2Instances, "the list stays");
+    key(&mut app, KeyCode::Char('b'));
+    assert!(app.sidebar);
+}
+
+#[test]
+fn the_side_bar_counts_when_awsdeck_starts_with_a_list() {
+    let mut app = app(Options {
+        profile_arg: Some("prod".into()),
+        start: Some("s3".into()),
+        ..Options::default()
+    });
+    app.start();
+    let effects = app.update(Msg::Identity {
+        generation: 1,
+        result: Ok(identity()),
+    });
+    assert_eq!(top_list(&app).kind, Kind::S3Buckets);
+    let kinds: Vec<Kind> = list_requests(&effects)
+        .into_iter()
+        .map(|(kind, ..)| kind)
+        .collect();
+    assert!(kinds.contains(&Kind::Ec2Instances), "the side bar's counts");
+
+    let mut app = app_without_side_bar(Options {
+        profile_arg: Some("prod".into()),
+        start: Some("s3".into()),
+        ..Options::default()
+    });
+    let effects = app.update(Msg::Identity {
+        generation: 1,
+        result: Ok(identity()),
+    });
+    assert_eq!(list_requests(&effects).len(), 1, "only the list");
+}
+
+fn app_without_side_bar(options: Options) -> App {
+    let mut app = app(options);
+    app.sidebar = false;
+    app.start();
+    app
+}
+
+#[test]
 fn the_side_bar_puts_each_group_above_its_rows() {
     let mut app = connected(Options::default());
     let View::Services(services) = app.view() else {
