@@ -41,30 +41,12 @@ Rules:
 
 ## Project file
 
+`[project]`, `[server]`, `[deploy]`, `[health]` and `[backups]` exist since v0.2, as described in the README. Planned
+for v0.3:
+
 ```toml
 [project]
-name    = "Fliesen Office"
-profile = "fliesen"
-region  = "eu-central-1"
-tag     = { key = "Project", value = "fliesen-office" }
-
-[server]
-instance = { tag = "Name=fliesen-office" }
-run_as   = "ec2-user"
-
-[deploy]
-ssm_document     = "fliesen-office-deploy"
-parameter        = "ReleaseId"
-ecr_repositories = ["invoice-backend", "invoice-frontend"]
-
-[health]
-url         = "https://app.example.com/api/actuator/health"
-expect_body = "UP"
-dns         = { name = "app.example.com", expect = "elastic-ip" }
-
-[backups]
-s3               = { bucket = "<bucket>", prefix = "backups/db/daily/", max_age = "26h" }
-aws_backup_vault = "fliesen-office"
+tag = { key = "Project", value = "fliesen-office" }   # costs by project
 
 [settings]
 parameter_path = "/fliesen-office/prod"
