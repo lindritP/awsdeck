@@ -1,20 +1,108 @@
 mod app;
+mod picker;
+mod runtime;
+mod theme;
+mod tui;
+mod ui;
 
+use std::{env, path::PathBuf, sync::Arc};
+
+use awsdeck_core::{
+    backend::{AwsBackend, Backend, DemoBackend},
+    config::Config,
+};
 use clap::Parser;
+use color_eyre::{Result, eyre::eyre};
 
-use crate::app::App;
+use crate::{
+    app::{App, Options},
+    tui::Tui,
+};
 
 /// A terminal cockpit for AWS: project dashboard plus resource browser.
 #[derive(Debug, Parser)]
 #[command(version, about)]
-struct Cli {}
+struct Cli {
+    /// Show made-up profiles and accounts instead of real ones
+    #[arg(long)]
+    demo: bool,
 
-fn main() -> color_eyre::Result<()> {
+    /// AWS profile to start with [default: default_profile in the settings, AWS_PROFILE, default]
+    #[arg(short, long)]
+    profile: Option<String>,
+
+    /// AWS region [default: the profile's region]
+    #[arg(short, long)]
+    region: Option<String>,
+
+    /// Block every action that would change something in AWS (also AWSDECK_READ_ONLY=1)
+    #[arg(long)]
+    read_only: bool,
+
+    /// Colour theme: terminal, catppuccin, nord, gruvbox, dracula
+    #[arg(short, long)]
+    theme: Option<String>,
+
+    /// Settings file [default: ~/.config/awsdeck/config.toml]
+    #[arg(short, long, env = "AWSDECK_CONFIG")]
+    config: Option<PathBuf>,
+}
+
+fn main() -> Result<()> {
     color_eyre::install()?;
-    Cli::parse();
+    let cli = Cli::parse();
 
-    let mut terminal = ratatui::init();
-    let result = App::default().run(&mut terminal);
-    ratatui::restore();
-    result
+    let mut config = match cli.config.clone().or_else(Config::default_path) {
+        Some(path) => Config::load(&path)?,
+        None => Config::default(),
+    };
+    let theme =
+        match cli.theme.as_deref().or(config.theme.as_deref()) {
+            Some(name) => Some(theme::by_name(name).ok_or_else(|| {
+                eyre!("unknown theme {name:?}, choose one of: {}", theme::names())
+            })?),
+            None => None,
+        };
+
+    let backend: Arc<dyn Backend> = if cli.demo {
+        config
+            .protected_profiles
+            .push(DemoBackend::PROTECTED.into());
+        Arc::new(DemoBackend::default())
+    } else {
+        Arc::new(AwsBackend::new())
+    };
+    let env_var = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
+    let options = Options {
+        profiles: backend.profiles(),
+        read_only: cli.read_only
+            || config.read_only
+            || env_var("AWSDECK_READ_ONLY")
+                .is_some_and(|value| !matches!(value.as_str(), "0" | "false" | "no")),
+        profile_arg: cli
+            .profile
+            .or_else(|| cli.demo.then(|| DemoBackend::FIRST_PROFILE.to_owned())),
+        region_arg: cli.region,
+        env_profile: if cli.demo {
+            None
+        } else {
+            env_var("AWS_PROFILE")
+        },
+        env_region: env_var("AWS_REGION").or_else(|| env_var("AWS_DEFAULT_REGION")),
+        demo: cli.demo,
+        theme,
+        config,
+    };
+    let app = App::new(options);
+
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(async {
+        // Ctrl+C reaches awsdeck as a key; as a signal it only comes while a program like `aws sso login` has the
+        // terminal, and then it is meant for that program alone
+        tokio::spawn(async { while tokio::signal::ctrl_c().await.is_ok() {} });
+        let mut tui = Tui::start()?;
+        let result = runtime::run(app, backend, &mut tui).await;
+        tui.stop()?;
+        result
+    })
 }

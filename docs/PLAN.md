@@ -102,8 +102,8 @@ Global settings live in `~/.config/awsdeck/config.toml`: theme, `protected_profi
 | Version | Content | Done when |
 |---|---|---|
 | 0 - Setup | Repo, workspace, CI, licence files | `cargo run` shows an empty TUI, CI is green |
-| 0.1 - Foundation | Async event loop, mouse, themes, config, profile picker + SSO login, header (account, region, PROTECTED/READ-ONLY), confirm dialog, action log, demo backend, snapshot tests | `awsdeck --demo` runs. With an expired SSO session the login starts and the app continues afterwards |
-| 0.2 - Project dashboard | Tiles for server, containers + logs, shell, health, backups, deployments + redeploy, warnings, auto-refresh | A small EC2 + Docker Compose project can be run day to day without the console |
+| 0.1 - Foundation | Async event loop, mouse, themes, config, profile picker + SSO login, header (account, region, PROTECTED/READ-ONLY), confirmation rules and action log (core), demo backend, snapshot tests | `awsdeck --demo` runs. With an expired SSO session the login starts and the app continues afterwards |
+| 0.2 - Project dashboard | Tiles for server, containers + logs, shell, health, backups, deployments + redeploy, warnings, auto-refresh. The confirm dialog, with the first action that needs it (redeploy) | A small EC2 + Docker Compose project can be run day to day without the console |
 | 0.3 - Operations | Costs, Parameter Store, infra drift, custom `[[actions]]` | A password change works entirely in the TUI (change the parameter, redeploy) |
 | 0.4 - Browser I | Resource registry, `:` commands, filter, detail view. EC2/SG, S3, ECR, SSM, Backup | Works in an account without `.awsdeck.toml` |
 | 0.5 - Browser II | CloudWatch (metrics, alarms, Live Tail), IAM, Lambda, RDS, ECS, Route 53 | All twelve services are covered |

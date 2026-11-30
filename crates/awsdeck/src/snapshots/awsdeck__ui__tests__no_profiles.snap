@@ -1,0 +1,24 @@
+---
+source: crates/awsdeck/src/ui.rs
+expression: draw(&mut app)
+---
+" awsdeck  no profile                                                                      "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+"  ╭ Session ───────────────────────────────────────────────────────────────────────────╮  "
+"  │                                                                                    │  "
+"  │  No AWS profiles found in ~/.aws/config.                                           │  "
+"  │  Set one up with `aws configure sso`, then start awsdeck again.                    │  "
+"  │                                                                                    │  "
+"  ╰────────────────────────────────────────────────────────────────────────────────────╯  "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+" P profile   R region   r refresh   l log in   ? help   q quit                            "

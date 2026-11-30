@@ -1,0 +1,24 @@
+---
+source: crates/awsdeck/src/ui.rs
+expression: draw(&mut app)
+---
+" awsdeck  profile acme-prod  region eu-central-1                        PROTECTED   DEMO  "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+"  ╭ Session ───────────────────────────────────────────────────────────────────────────╮  "
+"  │      ╭ Login required ──────────────────────────────────────────────────────╮      │  "
+"  │  Prof│                                                                      │      │  "
+"  │  Regi│  The SSO session of acme-prod has expired or was never started.      │      │  "
+"  │  Acco│                                                                      │      │  "
+"  │  Iden│  enter  log in with the AWS CLI (opens your browser)                 │      │  "
+"  │  Stat│  P      choose another profile                                       │      │  "
+"  │      │  esc    not now                                                      │      │  "
+"  │  The │                                                                      │      │  "
+"  │      ╰──────────────────────────────────────────────────────────────────────╯      │  "
+"  ╰────────────────────────────────────────────────────────────────────────────────────╯  "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+" enter log in   P other profile   esc close                                               "

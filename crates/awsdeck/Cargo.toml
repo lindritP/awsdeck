@@ -12,10 +12,12 @@ keywords = ["aws", "tui", "terminal", "ratatui", "devops"]
 categories = ["command-line-utilities"]
 
 [dependencies]
+awsdeck-core.workspace = true
 clap.workspace = true
 color-eyre.workspace = true
 crossterm.workspace = true
 ratatui.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 insta.workspace = true

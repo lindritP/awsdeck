@@ -1,0 +1,24 @@
+---
+source: crates/awsdeck/src/ui.rs
+expression: draw(&mut app)
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-33  PROTECTED   DEMO  "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+"             ╭ Regions ─────────────────────────────────────────────────────╮             "
+"  ╭ Session ─│ / eu-▏                                                       │──────────╮  "
+"  │          │                                                              │          │  "
+"  │  Profile │› eu-central-1  Frankfurt                                     │          │  "
+"  │  Region  │  eu-central-2  Zurich                                        │          │  "
+"  │  Account │  eu-west-1     Ireland                                       │          │  "
+"  │  Identity│  eu-west-2     London                                        │1e/demo   │  "
+"  │  Status  │  eu-west-3     Paris                                         │          │  "
+"  │          │  eu-south-1    Milan                                         │          │  "
+"  │  The proj│  eu-south-2    Spain                                         │          │  "
+"  │          │  eu-north-1    Stockholm                                     │          │  "
+"  ╰──────────╰──────────────────────────────────────────────────────────────╯──────────╯  "
+"                                                                                          "
+"                                                                                          "
+"                                                                                          "
+" type filter   ↑↓ move   enter choose   esc clear                                         "
