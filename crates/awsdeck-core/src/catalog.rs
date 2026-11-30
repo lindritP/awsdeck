@@ -47,6 +47,9 @@ pub struct KindInfo {
     pub refresh_secs: Option<u64>,
     /// What Enter does for items that have no list below them; their details if `None`.
     pub enter: Option<Action>,
+    /// Every request costs money (Cost Explorer: 1 cent): not counted on the start page, never reloaded on its own,
+    /// and cached on disk.
+    pub paid: bool,
 }
 
 pub const KINDS: &[KindInfo] = &[
@@ -68,6 +71,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: true,
         refresh_secs: Some(30),
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::Ec2Volumes,
@@ -87,6 +91,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: true,
         refresh_secs: Some(60),
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::Ec2Addresses,
@@ -103,6 +108,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: true,
         refresh_secs: Some(60),
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::Ec2SecurityGroups,
@@ -120,6 +126,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: true,
         refresh_secs: Some(60),
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::Ec2SecurityGroupRules,
@@ -137,6 +144,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: false,
         refresh_secs: Some(60),
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::Ec2Containers,
@@ -154,6 +162,7 @@ pub const KINDS: &[KindInfo] = &[
         // each read is a command on the server, visible in the SSM command history
         refresh_secs: Some(60),
         enter: Some(Action::ContainerLogs),
+        paid: false,
     },
     KindInfo {
         kind: Kind::S3Buckets,
@@ -164,6 +173,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: true,
         refresh_secs: None,
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::S3Objects,
@@ -179,6 +189,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: false,
         refresh_secs: None,
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::S3Versions,
@@ -195,6 +206,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: false,
         refresh_secs: None,
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::LambdaFunctions,
@@ -213,6 +225,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: true,
         refresh_secs: Some(60),
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::LambdaVersions,
@@ -229,6 +242,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: false,
         refresh_secs: None,
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::LogGroups,
@@ -245,6 +259,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: true,
         refresh_secs: Some(60),
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::LogStreams,
@@ -259,6 +274,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: false,
         refresh_secs: Some(30),
         enter: Some(Action::Events),
+        paid: false,
     },
     KindInfo {
         kind: Kind::EcrRepositories,
@@ -275,6 +291,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: true,
         refresh_secs: Some(60),
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::EcrImages,
@@ -292,6 +309,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: false,
         refresh_secs: Some(60),
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::SsmParameters,
@@ -308,6 +326,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: true,
         refresh_secs: Some(60),
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::SsmDocuments,
@@ -324,6 +343,7 @@ pub const KINDS: &[KindInfo] = &[
         top_level: true,
         refresh_secs: Some(60),
         enter: None,
+        paid: false,
     },
     KindInfo {
         kind: Kind::SsmCommands,
@@ -340,6 +360,325 @@ pub const KINDS: &[KindInfo] = &[
         top_level: true,
         refresh_secs: Some(30),
         enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::IamUsers,
+        service: "IAM",
+        title: "Users",
+        aliases: &["iam", "users", "user"],
+        columns: &[
+            fill("NAME"),
+            column("ID", 22),
+            column("PASSWORD USED", 13),
+            column("CREATED", 12),
+            fill("ARN"),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::IamRoles,
+        service: "IAM",
+        title: "Roles",
+        aliases: &["roles", "role"],
+        columns: &[
+            fill("NAME"),
+            column("PATH", 24),
+            column("MAX SESSION", 11),
+            column("CREATED", 12),
+            fill("DESCRIPTION"),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::IamPolicies,
+        service: "IAM",
+        title: "Policies",
+        aliases: &["policies", "policy"],
+        columns: &[
+            fill("NAME"),
+            column("ATTACHED", 8),
+            column("VERSION", 7),
+            column("UPDATED", 12),
+            fill("ARN"),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: Some(Action::ShowDocument),
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::IamAttachedPolicies,
+        service: "IAM",
+        title: "Policies",
+        aliases: &["attached-policies"],
+        columns: &[fill("NAME"), column("TYPE", 11), fill("ARN")],
+        top_level: false,
+        refresh_secs: Some(60),
+        enter: Some(Action::ShowDocument),
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::IamAccessKeys,
+        service: "IAM",
+        title: "Access Keys",
+        aliases: &["access-keys"],
+        columns: &[
+            column("ACCESS KEY ID", 22),
+            column("STATUS", 9),
+            column("CREATED", 12),
+            column("LAST USED", 12),
+            fill("SERVICE"),
+        ],
+        top_level: false,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::RdsInstances,
+        service: "RDS",
+        title: "Databases",
+        aliases: &["rds", "databases", "database", "db"],
+        columns: &[
+            fill("NAME"),
+            column("ENGINE", 18),
+            column("CLASS", 15),
+            column("STATUS", 12),
+            column("STORAGE", 8),
+            column("ZONE", 14),
+            column("CREATED", 12),
+        ],
+        top_level: true,
+        refresh_secs: Some(30),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::RdsSnapshots,
+        service: "RDS",
+        title: "Snapshots",
+        aliases: &["db-snapshots"],
+        columns: &[
+            fill("NAME"),
+            column("TYPE", 9),
+            column("STATUS", 10),
+            column("SIZE", 8),
+            column("CREATED", 12),
+        ],
+        top_level: false,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::EcsClusters,
+        service: "ECS",
+        title: "Clusters",
+        aliases: &["ecs", "clusters", "cluster"],
+        columns: &[
+            fill("NAME"),
+            column("STATUS", 9),
+            column("SERVICES", 8),
+            column("RUNNING", 8),
+            column("PENDING", 8),
+            column("INSTANCES", 9),
+        ],
+        top_level: true,
+        refresh_secs: Some(30),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::EcsServices,
+        service: "ECS",
+        title: "Services",
+        aliases: &["ecs-services"],
+        columns: &[
+            fill("NAME"),
+            column("STATUS", 9),
+            column("TASKS", 7),
+            column("ROLLOUT", 12),
+            column("LAUNCH", 8),
+            fill("TASK DEFINITION"),
+        ],
+        top_level: false,
+        refresh_secs: Some(15),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::EcsTasks,
+        service: "ECS",
+        title: "Tasks",
+        aliases: &["tasks"],
+        columns: &[
+            column("TASK", 32),
+            column("STATUS", 13),
+            column("HEALTH", 9),
+            fill("TASK DEFINITION"),
+            column("STARTED", 12),
+            fill("STOPPED BECAUSE"),
+        ],
+        top_level: false,
+        refresh_secs: Some(15),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::Route53Zones,
+        service: "Route 53",
+        title: "Hosted Zones",
+        aliases: &["route53", "r53", "zones", "dns"],
+        columns: &[
+            fill("NAME"),
+            column("TYPE", 8),
+            column("RECORDS", 8),
+            column("ID", 22),
+            fill("COMMENT"),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::Route53Records,
+        service: "Route 53",
+        title: "Records",
+        aliases: &["records"],
+        columns: &[
+            fill("NAME"),
+            column("TYPE", 6),
+            column("TTL", 7),
+            fill("VALUE"),
+            column("ROUTING", 14),
+        ],
+        top_level: false,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::BackupVaults,
+        service: "Backup",
+        title: "Vaults",
+        aliases: &["backup", "vaults", "vault"],
+        columns: &[
+            fill("NAME"),
+            column("RECOVERY POINTS", 15),
+            column("LOCKED", 6),
+            column("CREATED", 12),
+            fill("ENCRYPTION KEY"),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::BackupRecoveryPoints,
+        service: "Backup",
+        title: "Recovery Points",
+        aliases: &["recovery-points"],
+        columns: &[
+            fill("RESOURCE"),
+            column("TYPE", 10),
+            column("STATUS", 10),
+            column("SIZE", 9),
+            column("CREATED", 12),
+            column("DELETED", 12),
+        ],
+        top_level: false,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::BackupJobs,
+        service: "Backup",
+        title: "Jobs",
+        aliases: &["backup-jobs", "jobs"],
+        columns: &[
+            column("CREATED", 12),
+            fill("RESOURCE"),
+            column("TYPE", 10),
+            column("STATE", 10),
+            column("SIZE", 9),
+            column("VAULT", 20),
+            fill("MESSAGE"),
+        ],
+        top_level: true,
+        refresh_secs: Some(30),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::CostMonths,
+        service: "Costs",
+        title: "by Month",
+        aliases: &["costs", "cost", "ce", "billing"],
+        columns: &[
+            column("MONTH", 16),
+            column("COST", 13),
+            column("CHANGE", 8),
+            fill(""),
+        ],
+        top_level: true,
+        refresh_secs: None,
+        enter: None,
+        paid: true,
+    },
+    KindInfo {
+        kind: Kind::CostServices,
+        service: "Costs",
+        title: "by Service",
+        aliases: &["cost-services", "costs-by-service"],
+        columns: &[
+            fill("SERVICE"),
+            column("COST", 13),
+            column("SHARE", 6),
+            column("MONTH BEFORE", 13),
+            column("CHANGE", 8),
+        ],
+        top_level: true,
+        refresh_secs: None,
+        enter: None,
+        paid: true,
+    },
+    KindInfo {
+        kind: Kind::CostTags,
+        service: "Costs",
+        title: "by Tag",
+        aliases: &["cost-tags", "costs-by-tag"],
+        columns: &[fill("TAG"), column("TYPE", 12), column("LAST USED", 12)],
+        top_level: true,
+        refresh_secs: None,
+        enter: None,
+        paid: true,
+    },
+    KindInfo {
+        kind: Kind::CostTagValues,
+        service: "Costs",
+        title: "by Tag Value",
+        aliases: &["cost-tag-values"],
+        columns: &[
+            fill("VALUE"),
+            column("COST", 13),
+            column("SHARE", 6),
+            column("MONTH BEFORE", 13),
+            column("CHANGE", 8),
+        ],
+        top_level: false,
+        refresh_secs: None,
+        enter: None,
+        paid: true,
     },
 ];
 
@@ -384,6 +723,27 @@ pub fn suggestions(text: &str) -> Vec<&'static KindInfo> {
         .collect();
     scored.sort_by_key(|(score, _)| *score);
     scored.into_iter().map(|(_, info)| info).collect()
+}
+
+/// One of a kind: `Policies` → `Policy`, `Hosted Zones` → `Hosted Zone`.
+pub fn singular(title: &str) -> String {
+    if let Some(stem) = title.strip_suffix("ies") {
+        format!("{stem}y")
+    } else {
+        title.strip_suffix('s').unwrap_or(title).to_owned()
+    }
+}
+
+/// What an empty list says.
+pub fn nothing_here(kind: Kind) -> String {
+    match kind {
+        Kind::CostTags => {
+            "no active cost allocation tags: activate them in the Billing console under Cost allocation tags"
+                .into()
+        }
+        Kind::CostMonths | Kind::CostServices | Kind::CostTagValues => "no costs here".into(),
+        _ => format!("no {} here", info(kind).title.to_lowercase()),
+    }
 }
 
 /// The arguments for `aws` that print the resource's raw JSON, without profile, region and output format.
@@ -484,6 +844,114 @@ pub fn raw_command(kind: Kind, scope: &Scope, item: &Item) -> Option<Vec<String>
             "--instance-id",
             item.state.as_deref()?,
         ],
+        (Kind::IamUsers, _) => vec!["iam", "get-user", "--user-name", &item.id],
+        (Kind::IamRoles, _) => vec!["iam", "get-role", "--role-name", &item.id],
+        (Kind::IamPolicies, _) => vec!["iam", "get-policy", "--policy-arn", &item.id],
+        (Kind::IamAttachedPolicies, Scope::IamUser(user))
+            if item.state.as_deref() == Some("inline") =>
+        {
+            vec![
+                "iam",
+                "get-user-policy",
+                "--user-name",
+                user,
+                "--policy-name",
+                &item.id,
+            ]
+        }
+        (Kind::IamAttachedPolicies, Scope::IamRole(role))
+            if item.state.as_deref() == Some("inline") =>
+        {
+            vec![
+                "iam",
+                "get-role-policy",
+                "--role-name",
+                role,
+                "--policy-name",
+                &item.id,
+            ]
+        }
+        (Kind::IamAttachedPolicies, _) => vec!["iam", "get-policy", "--policy-arn", &item.id],
+        (Kind::IamAccessKeys, _) => vec![
+            "iam",
+            "get-access-key-last-used",
+            "--access-key-id",
+            &item.id,
+        ],
+        (Kind::RdsInstances, _) => vec![
+            "rds",
+            "describe-db-instances",
+            "--db-instance-identifier",
+            &item.id,
+        ],
+        (Kind::RdsSnapshots, _) => vec![
+            "rds",
+            "describe-db-snapshots",
+            "--db-snapshot-identifier",
+            &item.id,
+        ],
+        (Kind::EcsClusters, _) => vec![
+            "ecs",
+            "describe-clusters",
+            "--include",
+            "SETTINGS",
+            "STATISTICS",
+            "TAGS",
+            "--clusters",
+            &item.id,
+        ],
+        (Kind::EcsServices, Scope::Cluster(cluster)) => vec![
+            "ecs",
+            "describe-services",
+            "--cluster",
+            cluster,
+            "--services",
+            &item.id,
+        ],
+        (Kind::EcsTasks, Scope::Service { cluster, .. }) => vec![
+            "ecs",
+            "describe-tasks",
+            "--cluster",
+            cluster,
+            "--tasks",
+            &item.id,
+        ],
+        (Kind::Route53Zones, _) => vec!["route53", "get-hosted-zone", "--id", &item.id],
+        (Kind::Route53Records, Scope::Zone(zone)) => {
+            let record = RecordId::parse(&item.id);
+            let mut args = vec![
+                "route53",
+                "list-resource-record-sets",
+                "--hosted-zone-id",
+                zone,
+                "--start-record-name",
+                record.name,
+                "--start-record-type",
+                record.kind,
+                "--max-items",
+                "1",
+            ];
+            if let Some(set) = record.set {
+                args.extend(["--start-record-identifier", set]);
+            }
+            args
+        }
+        (Kind::BackupVaults, _) => vec![
+            "backup",
+            "describe-backup-vault",
+            "--backup-vault-name",
+            &item.id,
+        ],
+        (Kind::BackupRecoveryPoints, Scope::Vault(vault)) => vec![
+            "backup",
+            "describe-recovery-point",
+            "--backup-vault-name",
+            vault,
+            "--recovery-point-arn",
+            &item.id,
+        ],
+        (Kind::BackupJobs, _) => vec!["backup", "describe-backup-job", "--backup-job-id", &item.id],
+        // every Cost Explorer request costs a cent: no raw JSON on a keypress
         _ => return None,
     };
     Some(args.into_iter().map(ToOwned::to_owned).collect())
@@ -660,9 +1128,171 @@ pub fn actions(kind: Kind, scope: &Scope, item: &Item) -> Vec<ActionSpec> {
                 .field("Comment", "awsdeck", ""),
         ],
         Kind::SsmCommands => vec![],
+        Kind::IamUsers => vec![
+            attach_policy(),
+            ActionSpec::new(Action::AccessKeys, "access keys", Effect::View).key('K'),
+        ],
+        Kind::IamRoles => vec![attach_policy()],
+        Kind::IamPolicies => vec![show_document()],
+        Kind::IamAttachedPolicies => {
+            let mut actions = vec![show_document(), attach_policy()];
+            if state != "inline" {
+                actions.push(
+                    ActionSpec::new(Action::DetachPolicy, "detach", Effect::Api)
+                        .risk(Risk::Destructive),
+                );
+            }
+            actions
+        }
+        Kind::IamAccessKeys => vec![
+            if state == "Active" {
+                ActionSpec::new(Action::DeactivateKey, "deactivate", Effect::Api)
+                    .risk(Risk::Destructive)
+            } else {
+                ActionSpec::new(Action::ActivateKey, "activate", Effect::Api).risk(Risk::Change)
+            },
+            ActionSpec::new(Action::DeleteKey, "delete", Effect::Api).risk(Risk::Destructive),
+        ],
+        Kind::RdsInstances => match state {
+            "available" => vec![
+                ActionSpec::new(Action::Snapshot, "create snapshot", Effect::Api)
+                    .risk(Risk::Change)
+                    .field(
+                        "Snapshot name",
+                        "",
+                        "empty for <database>-awsdeck-<date>-<time>",
+                    ),
+                ActionSpec::new(Action::Reboot, "reboot", Effect::Api).risk(Risk::Change),
+                ActionSpec::new(
+                    Action::Stop,
+                    "stop (AWS starts it again after 7 days)",
+                    Effect::Api,
+                )
+                .risk(Risk::Destructive),
+            ],
+            "stopped" => {
+                vec![ActionSpec::new(Action::Start, "start", Effect::Api).risk(Risk::Change)]
+            }
+            _ => vec![],
+        },
+        Kind::RdsSnapshots => vec![],
+        Kind::EcsClusters => vec![],
+        Kind::EcsServices => {
+            let mut actions = logs(item);
+            actions.extend([
+                ActionSpec::new(Action::ForceDeployment, "force new deployment", Effect::Api)
+                    .risk(Risk::Change),
+                ActionSpec::new(Action::SetDesiredCount, "change desired count", Effect::Api)
+                    .risk(Risk::Change)
+                    .field("Desired count", state, "0 stops every task"),
+            ]);
+            actions
+        }
+        Kind::EcsTasks => {
+            let mut actions = logs(item);
+            if state == "RUNNING" {
+                if item.shell.is_some() {
+                    actions
+                        .push(ActionSpec::new(Action::Shell, "shell", Effect::Terminal).key('s'));
+                }
+                actions.push(
+                    ActionSpec::new(Action::StopTask, "stop", Effect::Api).risk(Risk::Destructive),
+                );
+            }
+            actions
+        }
+        Kind::Route53Zones => vec![create_record(&item.name)],
+        Kind::Route53Records => {
+            let mut actions = vec![create_record("")];
+            if state == "simple" {
+                let cell = |index: usize| {
+                    item.cells
+                        .get(index)
+                        .map(|cell| cell.text.clone())
+                        .unwrap_or_default()
+                };
+                actions.push(
+                    ActionSpec::new(Action::ChangeRecord, "change", Effect::Api)
+                        .risk(Risk::Change)
+                        .field("TTL", cell(2), "seconds")
+                        .field("Values", cell(3), RECORD_VALUES),
+                );
+            }
+            if state != "apex" {
+                actions.push(
+                    ActionSpec::new(Action::DeleteRecord, "delete", Effect::Api)
+                        .risk(Risk::Destructive),
+                );
+            }
+            actions
+        }
+        Kind::BackupVaults => vec![],
+        Kind::BackupRecoveryPoints | Kind::BackupJobs => {
+            vec![ActionSpec::new(Action::BackupNow, "back up now", Effect::Api).risk(Risk::Change)]
+        }
+        Kind::CostMonths | Kind::CostServices | Kind::CostTags | Kind::CostTagValues => vec![],
     };
     actions.push(copy);
     actions
+}
+
+const RECORD_VALUES: &str = "separated by commas; quote TXT values: \"v=spf1 -all\"";
+
+/// The ID of a Route 53 record: its name, type and, for weighted or other routing, its set identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordId<'a> {
+    pub name: &'a str,
+    pub kind: &'a str,
+    pub set: Option<&'a str>,
+}
+
+impl<'a> RecordId<'a> {
+    pub fn format(name: &str, kind: &str, set: Option<&str>) -> String {
+        match set {
+            Some(set) => format!("{name} {kind} {set}"),
+            None => format!("{name} {kind}"),
+        }
+    }
+
+    pub fn parse(id: &'a str) -> Self {
+        let mut parts = id.splitn(3, ' ');
+        Self {
+            name: parts.next().unwrap_or_default(),
+            kind: parts.next().unwrap_or_default(),
+            set: parts.next(),
+        }
+    }
+}
+
+fn logs(item: &Item) -> Vec<ActionSpec> {
+    match item.logs {
+        Some(_) => vec![ActionSpec::new(Action::Events, "logs", Effect::View).key('l')],
+        None => vec![],
+    }
+}
+
+fn show_document() -> ActionSpec {
+    ActionSpec::new(Action::ShowDocument, "show document", Effect::Api).key('v')
+}
+
+fn attach_policy() -> ActionSpec {
+    ActionSpec::new(Action::AttachPolicy, "attach policy", Effect::Api)
+        .risk(Risk::Change)
+        .field(
+            "Policy ARN",
+            "",
+            "e.g. arn:aws:iam::aws:policy/ReadOnlyAccess",
+        )
+}
+
+fn create_record(zone: &str) -> ActionSpec {
+    ActionSpec::new(Action::CreateRecord, "create record", Effect::Api)
+        .key('n')
+        .risk(Risk::Change)
+        .field("Name", zone, "the full name, e.g. www.example.com")
+        .field("Type", "A", "A, AAAA, CNAME, TXT, MX, …")
+        .field("TTL", "300", "seconds")
+        .field("Values", "", RECORD_VALUES)
 }
 
 fn invoke() -> ActionSpec {
@@ -750,7 +1380,11 @@ mod tests {
             "matches the service name too"
         );
         assert_eq!(kinds("").len(), top_level().count());
-        assert!(kinds("rds").is_empty());
+        assert!(kinds("nothing").is_empty());
+        assert_eq!(kinds("rds"), [Kind::RdsInstances]);
+        assert_eq!(kinds("dns"), [Kind::Route53Zones]);
+        assert_eq!(kinds("cost")[0], Kind::CostMonths);
+        assert_eq!(kinds("iam")[0], Kind::IamUsers);
         assert_eq!(kinds("logs")[0], Kind::LogGroups);
         assert_eq!(kinds("lambda")[0], Kind::LambdaFunctions);
         assert_eq!(
@@ -785,6 +1419,117 @@ mod tests {
             );
             assert_eq!(dangerous, spec.risk.is_some(), "{:?}", spec.action);
         }
+    }
+
+    #[test]
+    fn paid_lists_are_never_reloaded_on_their_own_and_have_no_raw_json() {
+        for info in KINDS.iter().filter(|info| info.paid) {
+            assert_eq!(info.refresh_secs, None, "{:?}", info.kind);
+            let item = Item::new("2026-11", "Nov 2026", vec![]);
+            assert_eq!(raw_command(info.kind, &Scope::Region, &item), None);
+        }
+    }
+
+    #[test]
+    fn actions_follow_the_state() {
+        let names = |kind, state: &str| {
+            let item = Item::new("x", "x", vec![]).state(state);
+            actions(kind, &Scope::Region, &item)
+                .iter()
+                .map(|spec| spec.action)
+                .collect::<Vec<_>>()
+        };
+        assert!(names(Kind::RdsInstances, "available").contains(&Action::Stop));
+        assert_eq!(
+            names(Kind::RdsInstances, "stopped"),
+            [Action::Start, Action::CopyId]
+        );
+        assert_eq!(names(Kind::RdsInstances, "modifying"), [Action::CopyId]);
+        assert!(names(Kind::IamAccessKeys, "Active").contains(&Action::DeactivateKey));
+        assert!(names(Kind::IamAccessKeys, "Inactive").contains(&Action::ActivateKey));
+        assert!(!names(Kind::IamAttachedPolicies, "inline").contains(&Action::DetachPolicy));
+        assert!(names(Kind::Route53Records, "simple").contains(&Action::ChangeRecord));
+        assert!(!names(Kind::Route53Records, "alias").contains(&Action::ChangeRecord));
+        assert!(!names(Kind::Route53Records, "apex").contains(&Action::DeleteRecord));
+        assert!(!names(Kind::EcsTasks, "STOPPED").contains(&Action::StopTask));
+    }
+
+    #[test]
+    fn tasks_have_logs_and_a_shell_only_where_known() {
+        let task = Item::new("arn", "t", vec![]).state("RUNNING");
+        let names = |item: &Item| {
+            actions(Kind::EcsTasks, &Scope::Region, item)
+                .iter()
+                .map(|spec| spec.action)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&task), [Action::StopTask, Action::CopyId]);
+        let task = task
+            .logs(crate::model::LogSource::CloudWatch {
+                group: "/ecs/api".into(),
+                stream: None,
+            })
+            .shell(crate::model::Shell::Task {
+                cluster: "c".into(),
+                task: "arn".into(),
+                container: "api".into(),
+            });
+        assert_eq!(
+            names(&task),
+            [
+                Action::Events,
+                Action::Shell,
+                Action::StopTask,
+                Action::CopyId
+            ]
+        );
+    }
+
+    #[test]
+    fn every_change_to_aws_has_a_risk() {
+        let changes = [
+            Action::AttachPolicy,
+            Action::DetachPolicy,
+            Action::ActivateKey,
+            Action::DeactivateKey,
+            Action::DeleteKey,
+            Action::Start,
+            Action::Stop,
+            Action::Reboot,
+            Action::Snapshot,
+            Action::ForceDeployment,
+            Action::SetDesiredCount,
+            Action::StopTask,
+            Action::CreateRecord,
+            Action::ChangeRecord,
+            Action::DeleteRecord,
+            Action::BackupNow,
+        ];
+        for info in KINDS {
+            for state in [
+                "available",
+                "stopped",
+                "Active",
+                "Inactive",
+                "simple",
+                "RUNNING",
+                "",
+            ] {
+                let item = Item::new("x", "x", vec![]).state(state);
+                for spec in actions(info.kind, &Scope::Region, &item) {
+                    if changes.contains(&spec.action) {
+                        assert!(spec.risk.is_some(), "{:?} {:?}", info.kind, spec.action);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn singular_titles() {
+        assert_eq!(singular("Policies"), "Policy");
+        assert_eq!(singular("Hosted Zones"), "Hosted Zone");
+        assert_eq!(singular("by Month"), "by Month");
     }
 
     #[test]

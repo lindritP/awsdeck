@@ -536,6 +536,7 @@ fn render_help(app: &mut App, frame: &mut Frame, area: Rect) {
         ("o / O", "sort by the next column / the other way round"),
         ("a", "all actions of the resource; some have their own key"),
         ("y", "copy the ID"),
+        ("r", "read again; for costs a new request (1 ¢)"),
         ("Logs", ""),
         (
             "/",

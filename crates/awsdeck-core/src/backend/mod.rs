@@ -10,7 +10,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 pub use self::{aws::AwsBackend, demo::DemoBackend};
 use crate::{
-    model::{LogLine, LogSource, Outcome, Target},
+    model::{LogLine, LogSource, Outcome, Shell, Target},
     profiles::Profile,
     resource::{Action, Details, Item, Kind, Page, Scope},
 };
@@ -56,6 +56,9 @@ pub trait Backend: Send + Sync {
 
     /// Called after a login, so the next request picks up the new credentials.
     fn forget_credentials(&self, profile: &str);
+
+    /// Forgets what is kept of a list on disk, so the next read asks AWS again (Cost Explorer).
+    fn forget_cached(&self, _target: &Target, _kind: Kind, _scope: &Scope) {}
 
     /// One page of a list; `token` continues where the previous page ended.
     async fn list(
@@ -107,6 +110,6 @@ pub trait Backend: Send + Sync {
     /// A CloudWatch Live Tail session on a log group: batches of events until the receiver is dropped.
     async fn live_tail(&self, target: &Target, group: &str) -> Result<Tail, BackendError>;
 
-    /// A shell on an instance through Session Manager, running `command` if given.
-    fn shell(&self, target: &Target, instance_id: &str, command: Option<&str>) -> Handover;
+    /// A shell on an instance through Session Manager, or in a container through ECS Exec.
+    fn shell(&self, target: &Target, shell: &Shell) -> Handover;
 }

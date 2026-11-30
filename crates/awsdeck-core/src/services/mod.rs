@@ -1,9 +1,15 @@
 //! One module per AWS service: SDK calls turned into items, details and actions.
 
+pub mod backup;
+pub mod costs;
 pub mod ec2;
 pub mod ecr;
+pub mod ecs;
+pub mod iam;
 pub mod lambda;
 pub mod logs;
+pub mod rds;
+pub mod route53;
 pub mod s3;
 pub mod ssm;
 
@@ -63,6 +69,72 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// Undoes the percent-encoding of IAM policy documents.
+pub fn url_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let hex = |at: usize| {
+            bytes
+                .get(at)
+                .and_then(|b| char::from(*b).to_digit(16))
+                .map(|d| d as u8)
+        };
+        match (bytes[index], hex(index + 1), hex(index + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                decoded.push(high << 4 | low);
+                index += 3;
+            }
+            (b'+', ..) => {
+                decoded.push(b' ');
+                index += 1;
+            }
+            (byte, ..) => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+/// JSON indented for reading; other text as it is.
+pub fn pretty_json(text: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(text)
+        .and_then(|value| serde_json::to_string_pretty(&value))
+        .unwrap_or_else(|_| text.to_owned())
+}
+
+/// Details made of what the list shows, for things AWS has no more about.
+pub fn cell_details(
+    kind: crate::resource::Kind,
+    item: &crate::resource::Item,
+) -> crate::resource::Details {
+    let info = crate::catalog::info(kind);
+    let fields = info
+        .columns
+        .iter()
+        .zip(&item.cells)
+        .map(|(column, cell)| {
+            let mut label = if column.title.is_empty() {
+                "Status".to_owned()
+            } else {
+                column.title.to_lowercase()
+            };
+            label[..1].make_ascii_uppercase();
+            (label, cell.text.clone())
+        })
+        .filter(|(_, value)| !value.is_empty())
+        .collect();
+    crate::resource::Details {
+        sections: vec![crate::resource::Section {
+            title: crate::catalog::singular(info.title),
+            fields,
+        }],
+    }
+}
+
 pub(crate) fn input<'a>(
     inputs: &'a [String],
     index: usize,
@@ -103,6 +175,17 @@ mod tests {
         assert_eq!(base64_decode("Zm9v").unwrap(), b"foo");
         assert_eq!(base64_decode("Zg==").unwrap(), b"f");
         assert_eq!(base64_decode("no!"), None);
+    }
+
+    #[test]
+    fn policy_documents_are_decoded() {
+        assert_eq!(
+            url_decode("%7B%22Version%22%3A%222012-10-17%22%7D"),
+            r#"{"Version":"2012-10-17"}"#
+        );
+        assert_eq!(url_decode("100%"), "100%");
+        assert_eq!(pretty_json("{\"a\":1}"), "{\n  \"a\": 1\n}");
+        assert_eq!(pretty_json("not json"), "not json");
     }
 
     #[test]

@@ -12,10 +12,10 @@ safety for production (protected profiles, typed names, read-only mode, action l
 The plan, the decisions behind it and the phases are in [docs/PLAN.md](docs/PLAN.md); keep it up to date. The README
 describes what works for users.
 
-**Status:** v0.4 done (EC2, S3, Lambda, CloudWatch Logs with Live Tail, ECR, SSM). **Next:** v0.5 with IAM, RDS,
-ECS, Route 53, AWS Backup and Cost Explorer (cached on disk: every request costs 1 cent). Then v0.6: tag views
-(`:tag Project=…`, with costs per tag), compare two resources (`space` marks, `=` compares), polish. Then 1.0:
-README with a GIF (vhs and `--demo`), Homebrew tap `lindritP/tap`, crates.io.
+**Status:** v0.5 done (EC2, S3, Lambda, CloudWatch Logs with Live Tail, ECR, SSM, IAM, RDS, ECS, Route 53, AWS
+Backup, Cost Explorer cached on disk: every request costs 1 cent). **Next:** v0.6: tag views (`:tag Project=…`, with
+costs per tag), compare two resources (`space` marks, `=` compares), polish. Then 1.0: README with a GIF (vhs and
+`--demo`), Homebrew tap `lindritP/tap`, crates.io.
 
 ## Working with the owner
 
@@ -32,7 +32,8 @@ README with a GIF (vhs and `--demo`), Homebrew tap `lindritP/tap`, crates.io.
 - **Never run an action that changes something in the real account** (stop, delete, upload, invoke, put parameter,
   run document, …) without the owner's explicit consent. Test changes with `--demo` and unit tests.
 - Commands on the production server through SSM only read (`docker ps`, `docker logs`).
-- Live Tail is billed per minute: keep tests short.
+- Live Tail is billed per minute: keep tests short. Cost Explorer costs 1 cent per request: open cost lists
+  sparingly; answers are cached in `~/.cache/awsdeck/costs/` for 6 hours.
 - **No real data in the public repo:** no account IDs, IPs, bucket, instance or profile names, e-mail addresses.
   Tests and the demo use `111122223333`, `203.0.113.x` and made-up names. Before committing, search the diff for the
   account ID (`aws sts get-caller-identity --profile readonly`), the server's public IP and the bucket names
@@ -74,8 +75,8 @@ Two crates:
 ### Adding a kind of resource
 
 1. `resource.rs`: a `Kind` variant, a `Scope` variant if it lives below another resource, `Action` variants.
-2. `catalog.rs`: a `KindInfo` (service, title, aliases, columns, `top_level`, `refresh_secs`, `enter`), its actions
-   in `actions()` (with `Risk` for anything that changes AWS) and its AWS CLI call in `raw_command()`.
+2. `catalog.rs`: a `KindInfo` (service, title, aliases, columns, `top_level`, `refresh_secs`, `enter`, `paid`), its
+   actions in `actions()` (with `Risk` for anything that changes AWS) and its AWS CLI call in `raw_command()`.
 3. `services/<service>.rs`: list (one page, `Page.next` for the token), describe, act. Errors go through
    `errors::Errors::sdk`. Add the SDK crate to both `Cargo.toml` files.
 4. `backend/aws.rs` and `backend/demo.rs`: dispatch, and made-up data for the demo; the test
@@ -90,6 +91,9 @@ Two crates:
 - Live Tail sessions end whenever their view goes: views leave the stack only through `App::truncate_views`, which
   returns `Effect::StopTail` for them.
 - SSM scripts (`host.rs`) must not contain double curly braces: SSM takes them for parameters.
+- Lists marked `paid` (Cost Explorer) are never counted or reloaded on their own; `r` sends `fresh`, and the runtime
+  calls `Backend::forget_cached` first.
+- Where an item's logs are and where a shell into it goes travel with the item (`Item::logs`, `Item::shell`).
 - Times in cells are `Cell::time`; the UI shows them as ages relative to `App::now`, so snapshots use a fixed clock.
 
 ## Style

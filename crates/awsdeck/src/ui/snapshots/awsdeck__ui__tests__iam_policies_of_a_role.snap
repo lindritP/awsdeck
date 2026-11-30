@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services › IAM Roles › shop-api-task › Policies                                                                        "
+"╭ shop-api-task › Policies 3 ──────────────────────────────────────────────────────────────────────────────────────────╮"
+"│ NAME                                                 TYPE         ARN                                                │"
+"│ AmazonSSMManagedInstanceCore                         AWS managed  arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCo │"
+"│ shop-assets-read                                     managed      arn:aws:iam::111122223333:policy/shop-assets-read  │"
+"│ allow-parameters                                     inline                                                          │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" d details  a actions  v show document  / filter  o sort  esc back                                                      "

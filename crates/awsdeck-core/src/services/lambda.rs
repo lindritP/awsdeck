@@ -9,7 +9,7 @@ use super::{base64_decode, bytes, input};
 use crate::{
     backend::BackendError,
     errors::Errors,
-    model::Outcome,
+    model::{LogSource, Outcome},
     resource::{Action, Cell, Details, Item, Kind, Page, Scope, Section},
 };
 
@@ -64,8 +64,10 @@ pub async fn functions(client: &Client, token: Option<String>, errors: &Errors) 
                     Cell::muted(function.description().unwrap_or_default()),
                 ],
             )
-            // where the logs are, for the action that opens them
-            .state(group)
+            .logs(LogSource::CloudWatch {
+                group,
+                stream: None,
+            })
             .opens(Kind::LambdaVersions, Scope::Function(name.to_owned()))
         })
         .collect();

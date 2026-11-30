@@ -63,9 +63,31 @@ crates/awsdeck/          the TUI
 | 0.2 | Project dashboard | done, replaced by the browser in 0.3 |
 | 0.3 | CI on Linux only for pushes. Dashboard removed. The browser: service list, `:` commands, filter, sorting, drill-down, details with raw JSON, action menu, input forms, paging. EC2 and S3 with all their actions | done |
 | 0.4 | Lambda, CloudWatch Logs (events, filter patterns, Live Tail), ECR, SSM (parameters, documents, Run Command history) | done |
-| 0.5 | IAM, RDS, ECS, Route 53, AWS Backup, Cost Explorer | All twelve services |
+| 0.5 | IAM, RDS, ECS, Route 53, AWS Backup, Cost Explorer | done |
 | 0.6 | Tag views with costs per tag, compare, polish and speed | `:tag Project=…` shows a whole project |
 | 1.0 | README with GIF, Homebrew, crates.io | `brew install lindritP/tap/awsdeck` works |
+
+## Decisions of 0.5
+
+- **Cost Explorer** lists are marked `paid` in the catalogue: the start page shows "on request" instead of counting
+  them, they never reload on their own, and their answers are kept on disk (`~/.cache/awsdeck/costs/`, one file per
+  profile, list and month) for 6 hours. `r` on a cost list asks again. There is no raw JSON for costs, since every
+  `J` would cost a cent. Lists: by month (the last twelve) → by service of that month; by service (the current month
+  and the one before); by tag (the active cost allocation tags) → by tag value. Amounts are unblended costs.
+- **IAM**: Enter on a user or role shows its policies (attached managed ones, then inline ones); the access keys of a
+  user are an action (`K`). The policies list shows the customer managed policies. Detaching a policy and
+  deactivating or deleting a key are destructive (name typed); attaching a policy and activating a key are changes.
+- **RDS**: database instances and their snapshots; Aurora clusters are not listed separately.
+- **ECS**: items carry where their logs are (`Item::logs`) and where a shell goes (`Item::shell`): a service shows the
+  log group of its first container with `awslogs`, a task its own stream; ECS Exec goes into the container that runs
+  the Exec agent. Task definitions are read once per revision, as they never change. Lambda functions use
+  `Item::logs` too.
+- **Route 53**: records are created with CREATE (an existing record is never overwritten by accident), changed with
+  UPSERT and deleted exactly as Route 53 has them at that moment. Alias records and records with a routing policy
+  can only be deleted; the SOA and NS records of the zone apex not at all. Values are separated by commas; commas
+  inside quotes belong to the value.
+- **AWS Backup**: "back up now" starts a job for the resource of a recovery point or job, into the same vault with
+  the same IAM role.
 
 ## Testing
 

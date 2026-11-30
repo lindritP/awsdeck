@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: "draw(&mut list(\"rds\"))"
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services › RDS Databases                                                                                               "
+"╭ RDS Databases 2 ─────────────────────────────────────────────────────────────────────────────────────────────────────╮"
+"│ NAME                       ENGINE              CLASS            STATUS        STORAGE   ZONE            CREATED      │"
+"│ shop-db                    postgres 18.1       db.t4g.medium    available     50 GiB    eu-central-1a   400 days ago │"
+"│ shop-analytics             mysql 8.4.6         db.t4g.small     stopped       20 GiB    eu-central-1b   90 days ago  │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" enter open  d details  a actions  / filter  o sort  esc back                                                           "

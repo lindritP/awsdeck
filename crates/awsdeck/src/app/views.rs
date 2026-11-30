@@ -17,7 +17,7 @@ const PAGE: usize = 20;
 pub enum View {
     Services(ServicesView),
     List(ListView),
-    Details(DetailsView),
+    Details(Box<DetailsView>),
     Logs(LogsView),
 }
 
@@ -106,6 +106,8 @@ pub struct ListView {
     pub next: Option<String>,
     pub loading: bool,
     pub loaded: bool,
+    /// The next read asks AWS even if the list is kept on disk.
+    pub fresh: bool,
     pub error: Option<String>,
     pub filter: String,
     pub filtering: bool,
@@ -130,6 +132,7 @@ impl ListView {
             next: None,
             loading: false,
             loaded: false,
+            fresh: false,
             error: None,
             filter: String::new(),
             filtering: false,
@@ -298,16 +301,16 @@ impl App {
         let mut requests = Vec::new();
         match view {
             View::Services(services) => {
-                for row in services
-                    .rows
-                    .iter_mut()
-                    .filter(|row| row.count.is_none() && !row.loading)
-                {
+                // paid lists are read only when opened
+                for row in services.rows.iter_mut().filter(|row| {
+                    row.count.is_none() && !row.loading && !catalog::info(row.kind).paid
+                }) {
                     row.loading = true;
                     requests.push(Request::List {
                         kind: row.kind,
                         scope: Scope::Region,
                         token: None,
+                        fresh: false,
                     });
                 }
             }
@@ -324,6 +327,7 @@ impl App {
                         kind: list.kind,
                         scope: list.scope.clone(),
                         token: if more { list.next.clone() } else { None },
+                        fresh: std::mem::take(&mut list.fresh),
                     });
                 }
             }
@@ -495,6 +499,7 @@ impl App {
                 list.loaded = false;
                 list.loading = false;
                 list.next = None;
+                list.fresh = true;
             }
             View::Details(details) => {
                 details.details = None;
@@ -543,7 +548,9 @@ impl App {
 
     fn open_details(&mut self, kind: Kind, scope: Scope, item: Item) -> Vec<Effect> {
         let id = self.new_view_id();
-        self.push(View::Details(DetailsView::new(id, kind, scope, item)))
+        self.push(View::Details(Box::new(DetailsView::new(
+            id, kind, scope, item,
+        ))))
     }
 
     fn on_list_key(&mut self, key: KeyEvent) -> Vec<Effect> {

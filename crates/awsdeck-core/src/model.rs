@@ -55,6 +55,19 @@ pub enum LogSource {
     },
 }
 
+/// Where a shell goes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Shell {
+    /// Session Manager on an instance, running `command` if given.
+    Instance { id: String, command: Option<String> },
+    /// ECS Exec into a container of a task.
+    Task {
+        cluster: String,
+        task: String,
+        container: String,
+    },
+}
+
 /// What an action reports back.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Outcome {

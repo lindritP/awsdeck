@@ -4,7 +4,7 @@ use awsdeck_core::{
     audit,
     backend::BackendError,
     catalog, guard, host,
-    model::{LogSource, Outcome},
+    model::{LogSource, Outcome, Shell},
     resource::{Action, ActionSpec, Effect as Carry, Item, Kind, Scope},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -103,9 +103,9 @@ impl App {
             return vec![];
         };
         let id = self.new_view_id();
-        self.push(View::Details(super::DetailsView::new(
+        self.push(View::Details(Box::new(super::DetailsView::new(
             id, kind, scope, item,
-        )))
+        ))))
     }
 
     /// A key that starts an action without the menu.
@@ -222,21 +222,28 @@ impl App {
                 self.push(View::Logs(logs))
             }
             (Carry::View, Action::Events) => {
-                let (group, stream) = match (pending.kind, &pending.scope) {
-                    // a function knows its log group
-                    (Kind::LambdaFunctions, _) => (item.state.clone().unwrap_or_default(), None),
-                    (Kind::LogStreams, Scope::LogGroup(group)) => {
-                        (group.clone(), Some(item.id.clone()))
-                    }
-                    _ => (item.id.clone(), None),
-                };
+                // e.g. a function or a task knows where its logs are
+                let source = item.logs.clone().unwrap_or_else(|| match &pending.scope {
+                    Scope::LogGroup(group) => LogSource::CloudWatch {
+                        group: group.clone(),
+                        stream: Some(item.id.clone()),
+                    },
+                    _ => LogSource::CloudWatch {
+                        group: item.id.clone(),
+                        stream: None,
+                    },
+                });
                 let id = self.new_view_id();
-                let logs = LogsView::new(
-                    id,
-                    LogSource::CloudWatch { group, stream },
-                    item.name.clone(),
-                );
+                let logs = LogsView::new(id, source, item.name.clone());
                 self.push(View::Logs(logs))
+            }
+            (Carry::View, Action::AccessKeys) => {
+                let title = format!("{} › Access Keys", item.name);
+                self.open_list(
+                    Kind::IamAccessKeys,
+                    Scope::IamUser(item.id.clone()),
+                    Some(title),
+                )
             }
             (Carry::View, Action::LiveTail) => {
                 let Some(target) = self.connected_target() else {
@@ -289,8 +296,9 @@ impl App {
         let Some(target) = self.connected_target() else {
             return vec![];
         };
-        let (instance, command) = match (action, &pending.scope) {
-            (Action::ContainerShell, Scope::Instance(instance)) => {
+        let shell = match (&pending.item.shell, action, &pending.scope) {
+            (Some(shell), ..) => shell.clone(),
+            (None, Action::ContainerShell, Scope::Instance(instance)) => {
                 if !host::is_safe_name(&pending.item.id) {
                     self.notify(
                         NoticeKind::Error,
@@ -298,18 +306,17 @@ impl App {
                     );
                     return vec![];
                 }
-                (
-                    instance.clone(),
-                    Some(format!("sudo docker exec -it {} sh", pending.item.id)),
-                )
+                Shell::Instance {
+                    id: instance.clone(),
+                    command: Some(format!("sudo docker exec -it {} sh", pending.item.id)),
+                }
             }
-            _ => (pending.item.id.clone(), None),
+            _ => Shell::Instance {
+                id: pending.item.id.clone(),
+                command: None,
+            },
         };
-        vec![Effect::Shell {
-            target,
-            instance,
-            command,
-        }]
+        vec![Effect::Shell { target, shell }]
     }
 
     pub(super) fn on_form_key(&mut self, mut form: Form, key: KeyEvent) -> Vec<Effect> {
@@ -449,7 +456,7 @@ impl App {
 /// What the confirmation says about the action.
 fn describe(pending: &Pending) -> Vec<String> {
     let info = catalog::info(pending.kind);
-    let kind = info.title.strip_suffix('s').unwrap_or(info.title);
+    let kind = catalog::singular(info.title);
     let mut lines = vec![format!("{kind} {}", pending.item.name)];
     if pending.item.id != pending.item.name {
         lines.push(format!("ID {}", pending.item.id));

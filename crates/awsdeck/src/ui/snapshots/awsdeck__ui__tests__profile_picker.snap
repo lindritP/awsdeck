@@ -17,6 +17,6 @@ expression: draw(&mut app)
 "│ SSM         Parameters    ╰──────────────────────────────────────────────────────────────╯                           │"
 "│ SSM         Documents           2           :documents                                                               │"
 "╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
-" Type : to jump to a list from anywhere, e.g. :ec2 or :s3. More services come with the next versions.                   "
+" Type : to jump to a list from anywhere, e.g. :ec2 or :s3. Costs: 1 ¢ per request, kept for 6 hours.                    "
 "                                                                                                                        "
 " j/k move  / filter  enter choose  l log in  esc close                                                                  "

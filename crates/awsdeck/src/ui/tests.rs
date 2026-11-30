@@ -467,3 +467,71 @@ fn secret_form() {
     keys(&mut app, "hunter2");
     insta::assert_snapshot!(draw_sized(&mut app, 100, 14));
 }
+
+// ---------- 0.5: IAM, RDS, ECS, Route 53, AWS Backup, Cost Explorer ----------
+
+/// Enter on the selected item, answered.
+fn drill(app: &mut App) {
+    let effects = key(app, KeyCode::Enter);
+    answer(app, effects);
+}
+
+#[test]
+fn services_with_costs_on_request() {
+    let mut app = connected();
+    key(&mut app, KeyCode::Char('G'));
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn iam_policies_of_a_role() {
+    let mut app = list("roles");
+    key(&mut app, KeyCode::Char('j'));
+    drill(&mut app);
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn rds_databases() {
+    insta::assert_snapshot!(draw(&mut list("rds")));
+}
+
+#[test]
+fn ecs_services() {
+    let mut app = list("ecs");
+    drill(&mut app);
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn ecs_tasks() {
+    let mut app = list("ecs");
+    drill(&mut app);
+    drill(&mut app);
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn route53_records() {
+    let mut app = list("dns");
+    drill(&mut app);
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn backup_jobs() {
+    insta::assert_snapshot!(draw(&mut list("backup-jobs")));
+}
+
+#[test]
+fn cost_months() {
+    insta::assert_snapshot!(draw(&mut list("costs")));
+}
+
+#[test]
+fn costs_of_a_month_by_service() {
+    let mut app = list("costs");
+    key(&mut app, KeyCode::Char('j'));
+    drill(&mut app);
+    insta::assert_snapshot!(draw(&mut app));
+}

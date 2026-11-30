@@ -3,10 +3,12 @@
 A terminal UI for AWS in the style of [k9s](https://k9scli.io): browse the resources of any account, drill down into
 them, see their details and AWS's own JSON, and act on them, with safeguards for production.
 
-**Status:** early development (v0.4). Working: EC2 (instances, volumes, Elastic IPs, security groups and their rules,
+**Status:** early development (v0.5). Working: EC2 (instances, volumes, Elastic IPs, security groups and their rules,
 Docker containers on instances), S3 (buckets, folders, objects, versions), Lambda (functions, versions), CloudWatch
-Logs (log groups, streams, events, Live Tail), ECR (repositories, images, scan findings) and SSM (parameters,
-documents, Run Command history). IAM, RDS, ECS, Route 53, AWS Backup and Cost Explorer follow; see
+Logs (log groups, streams, events, Live Tail), ECR (repositories, images, scan findings), SSM (parameters, documents,
+Run Command history), IAM (users, roles, policies and their documents, access keys), RDS (databases, snapshots), ECS
+(clusters, services, tasks, logs, ECS Exec), Route 53 (hosted zones, records), AWS Backup (vaults, recovery points,
+jobs) and Cost Explorer (costs per month, per service and per tag value). Tag views across services follow; see
 [docs/PLAN.md](docs/PLAN.md).
 
 ## Try it
@@ -16,13 +18,13 @@ Needs [Rust](https://rustup.rs) 1.88 or newer.
 ```sh
 cargo run -- --demo        # made-up resources, no AWS account needed
 cargo run                  # your profiles from ~/.aws/config
-cargo run -- ec2           # straight to a list: ec2, volumes, eip, sg, s3, lambda, logs, ecr, ssm, documents, commands
+cargo run -- ec2           # straight to a list, e.g. ec2, s3, lambda, logs, iam, rds, ecs, dns, backup, costs
 cargo run -- -p prod -r eu-west-1 --read-only
 ```
 
 awsdeck reads with the AWS SDK. For a few things it calls the
 [AWS CLI v2](https://aws.amazon.com/cli/): logging in to SSO profiles (`aws sso login`), the raw JSON of a resource,
-and shells (`aws ssm start-session`, which also needs the
+and shells (`aws ssm start-session` and `aws ecs execute-command`, which also need the
 [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)).
 
 ## Keys
@@ -36,7 +38,7 @@ and shells (`aws ssm start-session`, which also needs the
 | `/` | filter the list; `esc` clears it |
 | `o` / `O` | sort by the next column / the other way round (or click a column) |
 | `y` | copy the ID |
-| `r` | read again |
+| `r` | read again; for costs a new request to Cost Explorer |
 | `esc` | back (or click a part of the path at the top) |
 | `P` / `R` | profile / region (or click them in the header) |
 | `L` | log in (SSO profiles) |
@@ -63,11 +65,25 @@ Long lists load 1000 at a time; the next page comes when you scroll to the end.
 | ECR image | scan findings (`f`), copy the pull command (`p`), delete |
 | SSM parameter | show the value (`v`), copy it (`c`), change it (hidden while typed for SecureStrings), delete |
 | SSM document | run it on instances (`x`) |
+| IAM user | its policies (`enter`), access keys (`K`), attach a policy |
+| IAM role | its policies (`enter`), attach a policy |
+| IAM policy | show the document (`v` or `enter`); attached to a user or role: detach |
+| IAM access key | deactivate or activate, delete |
+| RDS database | snapshots (`enter`), create a snapshot, reboot, stop (AWS starts it again after 7 days), start |
+| ECS service | tasks (`enter`), logs (`l`), force a new deployment, change the desired count |
+| ECS task | logs (`l`, its own log stream), shell through ECS Exec (`s`), stop |
+| Route 53 zone, record | create a record (`n`); on a record: change it (TTL and values), delete it |
+| Backup recovery point, job | back up the same resource again now, into the same vault with the same role |
 
 In a log: `/` filters (a [CloudWatch filter pattern](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/FilterAndPatternSyntax.html)
 for CloudWatch, plain text for containers), `h` reads further back (30 minutes, 3 hours, a day, a week, 30 days), `G`
 follows new lines, `w` wraps. **Live Tail** is billed by AWS per minute after 1,800 free minutes a month; it ends
 when its view closes.
+
+**Costs** come from Cost Explorer, which charges 1 cent per request. awsdeck asks only when a cost list is opened,
+never on its own, and keeps the answer for 6 hours in `~/.cache/awsdeck/costs/`; `r` asks again. Amounts are
+unblended costs; the month in progress is marked "so far" and has no change against the month before. Costs per tag
+need the tag to be activated as a cost allocation tag in the Billing console.
 
 Docker containers and their logs come from the instance through SSM Run Command (`AWS-RunShellScript`), read-only;
 each read shows up in the Run Command history with the comment `awsdeck: containers` or `awsdeck: logs`.

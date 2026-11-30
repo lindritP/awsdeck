@@ -17,10 +17,13 @@ use crate::{
     catalog,
     errors::Errors,
     host,
-    model::{LogLine, LogSource, Outcome, Target},
+    model::{LogLine, LogSource, Outcome, Shell, Target},
+    paths,
     profiles::{self, Profile, ProfileKind},
-    resource::{Action, Cell, Details, Item, Kind, Page, Scope, Section, Tone},
-    services::{ec2, ecr, lambda, logs, s3, ssm},
+    resource::{Action, Cell, Details, Item, Kind, Page, Scope, Tone},
+    services::{
+        backup, cell_details, costs, ec2, ecr, ecs, iam, lambda, logs, rds, route53, s3, ssm,
+    },
 };
 
 /// How long a script on an instance may take before awsdeck gives up waiting.
@@ -32,11 +35,16 @@ const COMMAND_POLL: Duration = Duration::from_millis(700);
 pub struct AwsBackend {
     /// One SDK config per profile and region; it caches the credentials.
     configs: Mutex<HashMap<(String, String), SdkConfig>>,
+    task_definitions: ecs::TaskDefinitions,
+    costs: costs::Cache,
 }
 
 impl AwsBackend {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            costs: costs::Cache::new(paths::cache_dir().map(|dir| dir.join("costs"))),
+            ..Self::default()
+        }
     }
 
     async fn config(&self, target: &Target) -> SdkConfig {
@@ -103,6 +111,31 @@ impl AwsBackend {
 
     async fn ssm(&self, target: &Target) -> aws_sdk_ssm::Client {
         aws_sdk_ssm::Client::new(&self.config(target).await)
+    }
+
+    async fn iam(&self, target: &Target) -> aws_sdk_iam::Client {
+        aws_sdk_iam::Client::new(&self.config(target).await)
+    }
+
+    async fn rds(&self, target: &Target) -> aws_sdk_rds::Client {
+        aws_sdk_rds::Client::new(&self.config(target).await)
+    }
+
+    async fn ecs(&self, target: &Target) -> aws_sdk_ecs::Client {
+        aws_sdk_ecs::Client::new(&self.config(target).await)
+    }
+
+    async fn route53(&self, target: &Target) -> aws_sdk_route53::Client {
+        aws_sdk_route53::Client::new(&self.config(target).await)
+    }
+
+    async fn backup(&self, target: &Target) -> aws_sdk_backup::Client {
+        aws_sdk_backup::Client::new(&self.config(target).await)
+    }
+
+    /// Cost Explorer has a single endpoint, in us-east-1.
+    async fn cost_explorer(&self, target: &Target) -> aws_sdk_costexplorer::Client {
+        aws_sdk_costexplorer::Client::new(&self.config(&target.in_region("us-east-1")).await)
     }
 
     /// Runs `script` on the instance with `AWS-RunShellScript` and waits for its output.
@@ -321,6 +354,66 @@ impl Backend for AwsBackend {
             Kind::SsmParameters => ssm::parameters(&self.ssm(&target).await, token, &errors).await,
             Kind::SsmDocuments => ssm::documents(&self.ssm(&target).await, token, &errors).await,
             Kind::SsmCommands => ssm::commands(&self.ssm(&target).await, &errors).await,
+            Kind::IamUsers => iam::users(&self.iam(&target).await, token, &errors).await,
+            Kind::IamRoles => iam::roles(&self.iam(&target).await, token, &errors).await,
+            Kind::IamPolicies => iam::policies(&self.iam(&target).await, token, &errors).await,
+            Kind::IamAttachedPolicies => {
+                iam::attached(&self.iam(&target).await, scope, &errors).await
+            }
+            Kind::IamAccessKeys => iam::access_keys(&self.iam(&target).await, scope, &errors).await,
+            Kind::RdsInstances => rds::instances(&self.rds(&target).await, token, &errors).await,
+            Kind::RdsSnapshots => {
+                rds::snapshots(&self.rds(&target).await, scope, token, &errors).await
+            }
+            Kind::EcsClusters => ecs::clusters(&self.ecs(&target).await, token, &errors).await,
+            Kind::EcsServices => {
+                ecs::services(
+                    &self.ecs(&target).await,
+                    &self.task_definitions,
+                    scope,
+                    token,
+                    &errors,
+                )
+                .await
+            }
+            Kind::EcsTasks => {
+                ecs::tasks(
+                    &self.ecs(&target).await,
+                    &self.task_definitions,
+                    scope,
+                    &errors,
+                )
+                .await
+            }
+            Kind::Route53Zones => {
+                route53::zones(&self.route53(&target).await, token, &errors).await
+            }
+            Kind::Route53Records => {
+                route53::records(&self.route53(&target).await, scope, token, &errors).await
+            }
+            Kind::BackupVaults => backup::vaults(&self.backup(&target).await, token, &errors).await,
+            Kind::BackupRecoveryPoints => {
+                backup::recovery_points(&self.backup(&target).await, scope, token, &errors).await
+            }
+            Kind::BackupJobs => backup::jobs(&self.backup(&target).await, token, &errors).await,
+            Kind::CostMonths | Kind::CostServices | Kind::CostTags | Kind::CostTagValues => {
+                costs::list(
+                    &self.cost_explorer(&target).await,
+                    &self.costs,
+                    &target.profile,
+                    kind,
+                    scope,
+                    &errors,
+                )
+                .await
+            }
+        }
+    }
+
+    fn forget_cached(&self, target: &Target, kind: Kind, scope: &Scope) {
+        let today = costs::today(Timestamp::now());
+        if let Some(name) = costs::cache_name(&target.profile, kind, scope, today) {
+            self.costs.forget(&name);
         }
     }
 
@@ -334,18 +427,31 @@ impl Backend for AwsBackend {
         let target = Self::scoped(target, scope);
         let errors = Self::errors(&target.profile);
         match kind {
-            Kind::Ec2Containers => Ok(Details {
-                sections: vec![Section {
-                    title: "Container".into(),
-                    fields: catalog::info(kind)
-                        .columns
-                        .iter()
-                        .zip(&item.cells)
-                        .map(|(column, cell)| (column.title.to_lowercase(), cell.text.clone()))
-                        .filter(|(_, value)| !value.is_empty())
-                        .collect(),
-                }],
-            }),
+            // what the list shows is all there is; Cost Explorer would charge for more
+            Kind::Ec2Containers
+            | Kind::CostMonths
+            | Kind::CostServices
+            | Kind::CostTags
+            | Kind::CostTagValues => Ok(cell_details(kind, item)),
+            Kind::IamUsers
+            | Kind::IamRoles
+            | Kind::IamPolicies
+            | Kind::IamAttachedPolicies
+            | Kind::IamAccessKeys => {
+                iam::describe(&self.iam(&target).await, kind, scope, item, &errors).await
+            }
+            Kind::RdsInstances | Kind::RdsSnapshots => {
+                rds::describe(&self.rds(&target).await, kind, item, &errors).await
+            }
+            Kind::EcsClusters | Kind::EcsServices | Kind::EcsTasks => {
+                ecs::describe(&self.ecs(&target).await, kind, scope, item, &errors).await
+            }
+            Kind::Route53Zones | Kind::Route53Records => {
+                route53::describe(&self.route53(&target).await, kind, scope, item, &errors).await
+            }
+            Kind::BackupVaults | Kind::BackupRecoveryPoints | Kind::BackupJobs => {
+                backup::describe(&self.backup(&target).await, kind, scope, item, &errors).await
+            }
             Kind::S3Buckets | Kind::S3Objects | Kind::S3Versions => {
                 s3::describe(&self.s3(&target).await, kind, scope, item, &errors).await
             }
@@ -484,6 +590,71 @@ impl Backend for AwsBackend {
                 )
                 .await
             }
+            Kind::IamUsers
+            | Kind::IamRoles
+            | Kind::IamPolicies
+            | Kind::IamAttachedPolicies
+            | Kind::IamAccessKeys => {
+                iam::act(
+                    &self.iam(&target).await,
+                    kind,
+                    scope,
+                    item,
+                    action,
+                    inputs,
+                    &errors,
+                )
+                .await
+            }
+            Kind::RdsInstances | Kind::RdsSnapshots => {
+                rds::act(
+                    &self.rds(&target).await,
+                    kind,
+                    item,
+                    action,
+                    inputs,
+                    &errors,
+                )
+                .await
+            }
+            Kind::EcsClusters | Kind::EcsServices | Kind::EcsTasks => {
+                ecs::act(
+                    &self.ecs(&target).await,
+                    kind,
+                    scope,
+                    item,
+                    action,
+                    inputs,
+                    &errors,
+                )
+                .await
+            }
+            Kind::Route53Zones | Kind::Route53Records => {
+                route53::act(
+                    &self.route53(&target).await,
+                    kind,
+                    scope,
+                    item,
+                    action,
+                    inputs,
+                    &errors,
+                )
+                .await
+            }
+            Kind::BackupVaults | Kind::BackupRecoveryPoints | Kind::BackupJobs => {
+                backup::act(
+                    &self.backup(&target).await,
+                    kind,
+                    scope,
+                    item,
+                    action,
+                    &errors,
+                )
+                .await
+            }
+            Kind::CostMonths | Kind::CostServices | Kind::CostTags | Kind::CostTagValues => Err(
+                BackendError::Other(format!("{action:?} is not possible for costs")),
+            ),
             Kind::Ec2Instances
             | Kind::Ec2Volumes
             | Kind::Ec2Addresses
@@ -553,38 +724,64 @@ impl Backend for AwsBackend {
         .await
     }
 
-    fn shell(&self, target: &Target, instance_id: &str, command: Option<&str>) -> Handover {
+    fn shell(&self, target: &Target, shell: &Shell) -> Handover {
         if !on_path("session-manager-plugin") {
             return Handover::Unsupported(
                 "the Session Manager plugin is missing: brew install --cask session-manager-plugin"
                     .into(),
             );
         }
-        let mut args: Vec<String> = [
-            "ssm",
-            "start-session",
-            "--profile",
-            &target.profile,
-            "--region",
-            &target.region,
-            "--target",
-            instance_id,
-        ]
-        .map(Into::into)
-        .into();
-        if let Some(command) = command {
-            args.extend([
-                "--document-name".into(),
-                "AWS-StartInteractiveCommand".into(),
-                "--parameters".into(),
-                serde_json::json!({ "command": [command] }).to_string(),
-            ]);
-        }
         Handover::Run {
             program: "aws".into(),
-            args,
+            args: shell_args(target, shell),
         }
     }
+}
+
+/// The arguments of `aws` for a shell: Session Manager on an instance, or ECS Exec into a container.
+fn shell_args(target: &Target, shell: &Shell) -> Vec<String> {
+    let mut args: Vec<String> = match shell {
+        Shell::Instance { id, command } => {
+            let mut args: Vec<String> = ["ssm", "start-session", "--target", id]
+                .map(Into::into)
+                .into();
+            if let Some(command) = command {
+                args.extend([
+                    "--document-name".into(),
+                    "AWS-StartInteractiveCommand".into(),
+                    "--parameters".into(),
+                    serde_json::json!({ "command": [command] }).to_string(),
+                ]);
+            }
+            args
+        }
+        Shell::Task {
+            cluster,
+            task,
+            container,
+        } => [
+            "ecs",
+            "execute-command",
+            "--cluster",
+            cluster,
+            "--task",
+            task,
+            "--container",
+            container,
+            "--interactive",
+            "--command",
+            "/bin/sh",
+        ]
+        .map(Into::into)
+        .into(),
+    };
+    args.extend([
+        "--profile".into(),
+        target.profile.clone(),
+        "--region".into(),
+        target.region.clone(),
+    ]);
+    args
 }
 
 #[cfg(test)]
@@ -592,24 +789,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shell_runs_the_command_through_session_manager() {
-        let backend = AwsBackend::new();
+    fn shells_through_session_manager_and_ecs_exec() {
         let target = Target {
             profile: "p".into(),
             region: "eu-central-1".into(),
         };
-        match backend.shell(&target, "i-1", Some("sudo docker exec -it web sh")) {
-            Handover::Run { program, args } => {
-                assert_eq!(program, "aws");
-                assert_eq!(
-                    args.last().unwrap(),
-                    r#"{"command":["sudo docker exec -it web sh"]}"#
-                );
-                assert!(args.windows(2).any(|pair| pair == ["--target", "i-1"]));
-            }
-            Handover::Unsupported(reason) => assert!(reason.contains("Session Manager plugin")),
-            Handover::Done => panic!("a shell always needs the terminal"),
-        }
+        let args = shell_args(
+            &target,
+            &Shell::Instance {
+                id: "i-1".into(),
+                command: Some("sudo docker exec -it web sh".into()),
+            },
+        );
+        assert!(args.windows(2).any(|pair| pair == ["--target", "i-1"]));
+        assert!(args.contains(&r#"{"command":["sudo docker exec -it web sh"]}"#.to_owned()));
+        let args = shell_args(
+            &target,
+            &Shell::Task {
+                cluster: "c".into(),
+                task: "t".into(),
+                container: "api".into(),
+            },
+        );
+        assert_eq!(args[..2], ["ecs", "execute-command"]);
+        assert!(args.windows(2).any(|pair| pair == ["--container", "api"]));
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--region", "eu-central-1"])
+        );
     }
 
     #[test]

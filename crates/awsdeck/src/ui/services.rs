@@ -39,6 +39,9 @@ pub(super) fn render(app: &mut App, services: &mut ServicesView, frame: &mut Fra
                 (Some(Err(error)), _) => {
                     Span::styled(format!("✗ {error}"), Style::new().fg(theme.danger))
                 }
+                (None, false) if info.paid => {
+                    Span::styled("on request", Style::new().fg(theme.muted))
+                }
                 (None, false) => Span::styled("…", Style::new().fg(theme.muted)),
             };
             Row::new([
@@ -85,7 +88,7 @@ pub(super) fn render(app: &mut App, services: &mut ServicesView, frame: &mut Fra
         Span::styled(" or ", Style::new().fg(theme.muted)),
         Span::styled(":s3", Style::new().fg(theme.accent)),
         Span::styled(
-            ". More services come with the next versions.",
+            ". Costs: 1 ¢ per request, kept for 6 hours.",
             Style::new().fg(theme.muted),
         ),
     ]);

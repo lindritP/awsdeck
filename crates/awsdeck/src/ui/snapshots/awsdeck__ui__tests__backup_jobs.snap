@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: "draw(&mut list(\"backup-jobs\"))"
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services › Backup Jobs                                                                                                 "
+"╭ Backup Jobs 4 ───────────────────────────────────────────────────────────────────────────────────────────────────────╮"
+"│ CREATED       RESOURCE                TYPE        STATE       SIZE       VAULT                 MESSAGE               │"
+"│ 60 min ago    shop-db                 RDS         RUNNING                shop-vault                                  │"
+"│ 9 h ago       shop-db                 RDS         COMPLETED   2.4 GB     shop-vault                                  │"
+"│ 10 h ago      shop-web-1              EC2         COMPLETED   31.8 GB    shop-vault                                  │"
+"│ 11 h ago      shop-assets             S3          FAILED                 shop-vault            Access denied: the ro │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" d details  a actions  / filter  o sort  esc back                                                                       "

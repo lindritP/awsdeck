@@ -14,6 +14,11 @@ pub fn state_dir() -> Option<PathBuf> {
     xdg_dir("XDG_STATE_HOME", ".local/state")
 }
 
+/// `$XDG_CACHE_HOME/awsdeck`, by default `~/.cache/awsdeck`.
+pub fn cache_dir() -> Option<PathBuf> {
+    xdg_dir("XDG_CACHE_HOME", ".cache")
+}
+
 fn xdg_dir(variable: &str, fallback: &str) -> Option<PathBuf> {
     // the XDG spec says to ignore relative paths
     let base = env::var_os(variable)

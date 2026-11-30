@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services                                                                                                               "
+"╭ Services ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮"
+"│ SERVICE     RESOURCES           COUNT       COMMAND                                                                  │"
+"│ IAM         Roles               4           :roles                                                                   │"
+"│ IAM         Policies            3           :policies                                                                │"
+"│ RDS         Databases           2           :rds                                                                     │"
+"│ ECS         Clusters            1           :ecs                                                                     │"
+"│ Route 53    Hosted Zones        2           :route53                                                                 │"
+"│ Backup      Vaults              2           :backup                                                                  │"
+"│ Backup      Jobs                4           :backup-jobs                                                             │"
+"│ Costs       by Month            on request  :costs                                                                   │"
+"│ Costs       by Service          on request  :cost-services                                                           │"
+"│ Costs       by Tag              on request  :cost-tags                                                               │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" Type : to jump to a list from anywhere, e.g. :ec2 or :s3. Costs: 1 ¢ per request, kept for 6 hours.                    "
+"                                                                                                                        "
+" enter open  : jump  P profile  R region  ? help  q quit                                                                "

@@ -14,7 +14,7 @@ use awsdeck_core::{
     audit,
     backend::{BackendError, Identity},
     config::Config,
-    model::{LogLine, LogSource, Outcome, Target},
+    model::{LogLine, LogSource, Outcome, Shell, Target},
     profiles::Profile,
     regions,
     resource::{Details, Item, Kind, Page, Scope},
@@ -77,6 +77,8 @@ pub enum Request {
         kind: Kind,
         scope: Scope,
         token: Option<String>,
+        /// Asks AWS even if the list is kept on disk (Cost Explorer).
+        fresh: bool,
     },
     Describe {
         kind: Kind,
@@ -137,11 +139,10 @@ pub enum Effect {
         target: Target,
         request: Box<Request>,
     },
-    /// A shell on an instance, running `command` if given.
+    /// A shell on an instance or in a container.
     Shell {
         target: Target,
-        instance: String,
-        command: Option<String>,
+        shell: Shell,
     },
     /// Starts a Live Tail session; its events come as [`Response::Tail`].
     Tail {

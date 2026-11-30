@@ -81,7 +81,9 @@ fn list_requests(effects: &[Effect]) -> Vec<(Kind, Scope, Option<String>)> {
     requests(effects)
         .into_iter()
         .filter_map(|(_, request)| match request {
-            Request::List { kind, scope, token } => Some((*kind, scope.clone(), token.clone())),
+            Request::List {
+                kind, scope, token, ..
+            } => Some((*kind, scope.clone(), token.clone())),
             _ => None,
         })
         .collect()
@@ -110,7 +112,9 @@ fn answer(app: &mut App, effects: &[Effect]) -> Vec<Effect> {
     let mut next = Vec::new();
     for (view, request) in requests(effects) {
         let response = match request {
-            Request::List { kind, scope, token } => Response::List {
+            Request::List {
+                kind, scope, token, ..
+            } => Response::List {
                 kind: *kind,
                 continued: token.is_some(),
                 result: Ok(demo_page(*kind, scope)),
@@ -371,7 +375,13 @@ fn the_start_page_counts_every_kind_once_connected() {
         .into_iter()
         .map(|(kind, ..)| kind)
         .collect();
-    assert_eq!(kinds.len(), awsdeck_core::catalog::top_level().count());
+    assert_eq!(
+        kinds.len(),
+        awsdeck_core::catalog::top_level()
+            .filter(|info| !info.paid)
+            .count(),
+        "every list but the paid ones"
+    );
     assert!(tick(&mut app).is_empty(), "not twice");
     answer(&mut app, &effects);
     let View::Services(services) = app.view() else {
@@ -474,7 +484,7 @@ fn commands_jump_to_a_list() {
     assert_eq!(app.views.len(), 2, "a new path from the start page");
 
     key(&mut app, KeyCode::Char(':'));
-    keys(&mut app, "rds");
+    keys(&mut app, "nothing");
     key(&mut app, KeyCode::Enter);
     assert!(
         app.notice
@@ -708,8 +718,10 @@ fn shells_and_containers() {
         keys(&mut app, "s"),
         [Effect::Shell {
             target: target.clone(),
-            instance: "i-0a1b2c3d4e5f60001".into(),
-            command: None,
+            shell: Shell::Instance {
+                id: "i-0a1b2c3d4e5f60001".into(),
+                command: None,
+            },
         }]
     );
     let effects = keys(&mut app, "c");
@@ -726,8 +738,10 @@ fn shells_and_containers() {
         keys(&mut app, "s"),
         [Effect::Shell {
             target,
-            instance: "i-0a1b2c3d4e5f60001".into(),
-            command: Some("sudo docker exec -it shop-api-1 sh".into()),
+            shell: Shell::Instance {
+                id: "i-0a1b2c3d4e5f60001".into(),
+                command: Some("sudo docker exec -it shop-api-1 sh".into()),
+            },
         }]
     );
     let effects = keys(&mut app, "l");
@@ -804,6 +818,82 @@ fn a_function_shows_the_events_of_its_log_group() {
         [(_, Request::Logs { source: LogSource::CloudWatch { group, stream: None }, .. })]
             if group == "/aws/lambda/shop-image-resize"
     ));
+}
+
+#[test]
+fn a_task_has_its_own_log_stream_and_a_shell_through_ecs_exec() {
+    let mut app = connected(Options::default());
+    let effects = app.run_command("ecs").unwrap();
+    let effects = answer(&mut app, &effects);
+    assert!(effects.is_empty());
+    // cluster → services → tasks
+    let effects = key(&mut app, KeyCode::Enter);
+    answer(&mut app, &effects);
+    let effects = key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        list_requests(&effects),
+        [(
+            Kind::EcsTasks,
+            Scope::Service {
+                cluster: "arn:aws:ecs:eu-central-1:111122223333:cluster/shop".into(),
+                service: "shop-api".into(),
+            },
+            None
+        )]
+    );
+    answer(&mut app, &effects);
+    let effects = keys(&mut app, "l");
+    assert!(matches!(
+        &requests(&effects)[..],
+        [(_, Request::Logs { source: LogSource::CloudWatch { group, stream: Some(stream) }, .. })]
+            if group == "/ecs/shop-api" && stream.starts_with("ecs/api/")
+    ));
+    key(&mut app, KeyCode::Esc);
+    assert!(matches!(
+        &keys(&mut app, "s")[..],
+        [Effect::Shell { shell: Shell::Task { container, .. }, .. }] if container == "api"
+    ));
+}
+
+#[test]
+fn a_user_leads_to_its_access_keys() {
+    let mut app = connected(Options::default());
+    let effects = app.run_command("iam").unwrap();
+    answer(&mut app, &effects);
+    let effects = keys(&mut app, "K");
+    assert_eq!(
+        list_requests(&effects),
+        [(Kind::IamAccessKeys, Scope::IamUser("alice".into()), None)]
+    );
+}
+
+#[test]
+fn costs_are_read_only_when_opened_and_again_only_on_request() {
+    let mut app = connected(Options::default());
+    let View::Services(services) = app.view() else {
+        panic!("the service list first");
+    };
+    for row in &services.rows {
+        let paid = awsdeck_core::catalog::info(row.kind).paid;
+        assert_eq!(row.loading || row.count.is_some(), !paid, "{:?}", row.kind);
+    }
+    let fresh = |effects: &[Effect]| {
+        requests(effects)
+            .into_iter()
+            .filter_map(|(_, request)| match request {
+                Request::List { fresh, .. } => Some(*fresh),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let effects = app.run_command("costs").unwrap();
+    assert_eq!(fresh(&effects), [false]);
+    answer(&mut app, &effects);
+    // no reload on its own
+    for _ in 0..(10 * 60 * TICKS_PER_SECOND) {
+        assert!(tick(&mut app).is_empty());
+    }
+    assert_eq!(fresh(&keys(&mut app, "r")), [true]);
 }
 
 #[test]

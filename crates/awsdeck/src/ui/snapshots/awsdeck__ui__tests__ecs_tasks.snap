@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services › ECS Clusters › shop › Services › shop-api › Tasks                                                           "
+"╭ shop-api › Tasks 3 ──────────────────────────────────────────────────────────────────────────────────────────────────╮"
+"│ TASK                              STATUS         HEALTH     TASK DEFINITION       STARTED       STOPPED BECAUSE      │"
+"│ 000000005eed00803aaad85cba01dc80  RUNNING        healthy    shop-api:42           30 h ago                           │"
+"│ 000000005eed00813aaad85d58395639  RUNNING        healthy    shop-api:42           29 h ago                           │"
+"│ 000000005eed00823aaad85df670cff2  STOPPED        unknown    shop-api:42           60 min ago    Essential container  │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" d details  a actions  l logs  s shell  / filter  o sort  esc back                                                      "

@@ -1,7 +1,7 @@
 //! A list of resources as a table: sortable, filterable, loading more as it scrolls.
 
 use awsdeck_core::{
-    catalog::{Column, Width},
+    catalog::{self, Column, Width},
     resource::{SortValue, Tone},
 };
 use ratatui::{
@@ -121,7 +121,7 @@ pub(super) fn render(app: &mut App, list: &mut ListView, frame: &mut Frame, area
             Style::new().fg(theme.muted),
         )),
         (_, true, true) => Some(Span::styled(
-            format!("no {} here", info.title.to_lowercase()),
+            catalog::nothing_here(list.kind),
             Style::new().fg(theme.muted),
         )),
         _ => None,

@@ -109,12 +109,8 @@ impl Runtime {
                 }
                 let _ = sender.send(Msg::LoginFinished { profile, result });
             }
-            Effect::Shell {
-                target,
-                instance,
-                command,
-            } => {
-                let handover = self.backend.shell(&target, &instance, command.as_deref());
+            Effect::Shell { target, shell } => {
+                let handover = self.backend.shell(&target, &shell);
                 let result = self.hand_over(tui, handover).await?;
                 let _ = sender.send(Msg::Finished { result });
             }
@@ -204,7 +200,15 @@ impl Runtime {
 
 async fn fetch(backend: &dyn Backend, target: &Target, request: Request) -> Response {
     match request {
-        Request::List { kind, scope, token } => {
+        Request::List {
+            kind,
+            scope,
+            token,
+            fresh,
+        } => {
+            if fresh {
+                backend.forget_cached(target, kind, &scope);
+            }
             let continued = token.is_some();
             let result = backend.list(target, kind, &scope, token).await;
             Response::List {

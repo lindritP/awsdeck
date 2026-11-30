@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services › Route 53 Hosted Zones › acme-shop.example › Records                                                         "
+"╭ acme-shop.example › Records 8 ───────────────────────────────────────────────────────────────────────────────────────╮"
+"│ NAME                                       TYPE    TTL      VALUE                                     ROUTING        │"
+"│ acme-shop.example                          SOA     900      ns-1.awsdns-01.org. awsdns-hostmaster.am                 │"
+"│ acme-shop.example                          NS      172800   ns-1.awsdns-01.org., ns-2.awsdns-02.co.u                 │"
+"│ acme-shop.example                          A                alias → shop-alb-1234567890.eu-central-1                 │"
+"│ acme-shop.example                          MX      3600     10 mail.acme-shop.example.                               │"
+"│ acme-shop.example                          TXT     300      "v=spf1 include:amazonses.com -all"                      │"
+"│ api.acme-shop.example                      A       60       203.0.113.10                              weighted 90    │"
+"│ api.acme-shop.example                      A       60       203.0.113.11                              weighted 10    │"
+"│ www.acme-shop.example                      CNAME   300      acme-shop.example                                        │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" d details  a actions  n create record  / filter  o sort  esc back                                                      "

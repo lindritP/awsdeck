@@ -3,7 +3,10 @@
 
 use jiff::Timestamp;
 
-use crate::guard::Risk;
+use crate::{
+    guard::Risk,
+    model::{LogSource, Shell},
+};
 
 /// A kind of resource: one list in awsdeck.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -27,6 +30,30 @@ pub enum Kind {
     SsmParameters,
     SsmDocuments,
     SsmCommands,
+    IamUsers,
+    IamRoles,
+    IamPolicies,
+    /// The policies of a user or role: attached managed ones and inline ones.
+    IamAttachedPolicies,
+    IamAccessKeys,
+    RdsInstances,
+    RdsSnapshots,
+    EcsClusters,
+    EcsServices,
+    EcsTasks,
+    Route53Zones,
+    Route53Records,
+    BackupVaults,
+    BackupRecoveryPoints,
+    BackupJobs,
+    /// Costs per month, the last twelve.
+    CostMonths,
+    /// Costs per service in one month.
+    CostServices,
+    /// The active cost allocation tags.
+    CostTags,
+    /// Costs per value of one cost allocation tag.
+    CostTagValues,
 }
 
 /// What a list is limited to: the whole region, or the children of a resource.
@@ -57,6 +84,27 @@ pub enum Scope {
     LogGroup(String),
     /// One ECR repository, e.g. for its images.
     Repository(String),
+    /// One IAM user, e.g. for its policies or access keys.
+    IamUser(String),
+    /// One IAM role, e.g. for its policies.
+    IamRole(String),
+    /// One RDS database instance, e.g. for its snapshots.
+    Database(String),
+    /// One ECS cluster (its ARN), e.g. for its services.
+    Cluster(String),
+    /// One ECS service, e.g. for its tasks.
+    Service {
+        cluster: String,
+        service: String,
+    },
+    /// One Route 53 hosted zone (its ID), e.g. for its records.
+    Zone(String),
+    /// One AWS Backup vault, e.g. for its recovery points.
+    Vault(String),
+    /// One month, `2026-11`; costs of the current one without it.
+    Month(String),
+    /// One cost allocation tag key, e.g. for the costs per value.
+    CostTag(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +195,10 @@ pub struct Item {
     pub state: Option<String>,
     /// The raw data, where the list already has it as JSON (e.g. `docker ps`).
     pub raw: Option<String>,
+    /// Where its logs are, e.g. the log group of a Lambda function.
+    pub logs: Option<LogSource>,
+    /// Where a shell into it goes, e.g. a container of an ECS task.
+    pub shell: Option<Shell>,
 }
 
 impl Item {
@@ -158,6 +210,8 @@ impl Item {
             open: None,
             state: None,
             raw: None,
+            logs: None,
+            shell: None,
         }
     }
 
@@ -168,6 +222,16 @@ impl Item {
 
     pub fn state(mut self, state: impl Into<String>) -> Self {
         self.state = Some(state.into());
+        self
+    }
+
+    pub fn logs(mut self, logs: LogSource) -> Self {
+        self.logs = Some(logs);
+        self
+    }
+
+    pub fn shell(mut self, shell: Shell) -> Self {
+        self.shell = Some(shell);
         self
     }
 }
@@ -255,6 +319,24 @@ pub enum Action {
     PutValue,
     DeleteParameter,
     RunDocument,
+    /// Shows a policy document.
+    ShowDocument,
+    AttachPolicy,
+    DetachPolicy,
+    /// The access keys of a user.
+    AccessKeys,
+    ActivateKey,
+    DeactivateKey,
+    DeleteKey,
+    /// Replaces the tasks of an ECS service, e.g. to pull a new image.
+    ForceDeployment,
+    SetDesiredCount,
+    StopTask,
+    CreateRecord,
+    ChangeRecord,
+    DeleteRecord,
+    /// Starts an AWS Backup job for the resource of a recovery point or job.
+    BackupNow,
     /// Puts the ID into the clipboard.
     CopyId,
 }

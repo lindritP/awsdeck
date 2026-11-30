@@ -11,10 +11,13 @@ use super::{Backend, BackendError, Handover, Identity, Tail, aws::container_item
 use crate::{
     catalog,
     host::Container,
-    model::{LogLine, LogSource, Outcome, Target},
+    model::{LogLine, LogSource, Outcome, Shell, Target},
     profiles::{Profile, ProfileKind},
     resource::{Action, Cell, Details, Item, Kind, Page, Scope, Section, Tone},
-    services::bytes,
+    services::{
+        bytes, cell_details,
+        costs::{self, Costs, TagKey},
+    },
 };
 
 struct Instance {
@@ -602,7 +605,10 @@ impl DemoBackend {
                         Cell::muted(*description),
                     ],
                 )
-                .state(format!("/aws/lambda/{name}"))
+                .logs(LogSource::CloudWatch {
+                    group: format!("/aws/lambda/{name}"),
+                    stream: None,
+                })
                 .opens(Kind::LambdaVersions, Scope::Function((*name).to_owned()))
             },
         )
@@ -848,6 +854,705 @@ impl DemoBackend {
         })
         .collect()
     }
+
+    fn users(&self) -> Vec<Item> {
+        [
+            ("alice", "AIDAD3M0000000000001", Some(3), 24 * 300),
+            ("backup-agent", "AIDAD3M0000000000002", None, 24 * 500),
+            ("deploy-bot", "AIDAD3M0000000000003", None, 24 * 90),
+        ]
+        .iter()
+        .map(|(name, id, used, created)| {
+            Item::new(
+                *name,
+                *name,
+                vec![
+                    Cell::text(*name),
+                    Cell::muted(*id),
+                    Cell::time(used.map(|hours| self.ago(hours))),
+                    Cell::time(Some(self.ago(*created))),
+                    Cell::muted(format!("arn:aws:iam::111122223333:user/{name}")),
+                ],
+            )
+            .opens(
+                Kind::IamAttachedPolicies,
+                Scope::IamUser((*name).to_owned()),
+            )
+        })
+        .collect()
+    }
+
+    fn roles(&self) -> Vec<Item> {
+        [
+            (
+                "AWSBackupDefaultServiceRole",
+                "/service-role/",
+                1,
+                "Provides AWS Backup permission to create backups",
+            ),
+            (
+                "shop-api-task",
+                "/",
+                1,
+                "Lets the shop API read its parameters",
+            ),
+            (
+                "shop-ec2-ssm",
+                "/",
+                12,
+                "Session Manager for the shop servers",
+            ),
+            (
+                "AWSServiceRoleForECS",
+                "/aws-service-role/ecs.amazonaws.com/",
+                1,
+                "Role to enable Amazon ECS to manage your cluster",
+            ),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(index, (name, path, hours, description))| {
+            Item::new(
+                *name,
+                *name,
+                vec![
+                    Cell::text(*name),
+                    Cell::muted(*path),
+                    Cell::number(format!("{hours} h"), *hours),
+                    Cell::time(Some(self.ago(24 * (100 + 80 * index as i64)))),
+                    Cell::muted(*description),
+                ],
+            )
+            .opens(
+                Kind::IamAttachedPolicies,
+                Scope::IamRole((*name).to_owned()),
+            )
+        })
+        .collect()
+    }
+
+    fn policies(&self) -> Vec<Item> {
+        [
+            ("old-ci-access", 0, 2, 24 * 800),
+            ("shop-assets-read", 2, 3, 24 * 40),
+            ("shop-deploy", 1, 1, 24 * 200),
+        ]
+        .iter()
+        .map(|(name, attached, version, hours)| {
+            let arn = format!("arn:aws:iam::111122223333:policy/{name}");
+            Item::new(
+                &arn,
+                *name,
+                vec![
+                    Cell::text(*name),
+                    if *attached == 0 {
+                        Cell::number("0", 0).tone(Tone::Muted)
+                    } else {
+                        Cell::number(attached.to_string(), *attached)
+                    },
+                    Cell::number(format!("v{version}"), *version),
+                    Cell::time(Some(self.ago(*hours))),
+                    Cell::muted(&arn),
+                ],
+            )
+        })
+        .collect()
+    }
+
+    fn attached_policies(&self) -> Vec<Item> {
+        let managed = |name: &str, arn: String, aws: bool| {
+            Item::new(
+                &arn,
+                name,
+                vec![
+                    Cell::text(name),
+                    if aws {
+                        Cell::muted("AWS managed")
+                    } else {
+                        Cell::text("managed")
+                    },
+                    Cell::muted(&arn),
+                ],
+            )
+            .state("managed")
+        };
+        vec![
+            managed(
+                "AmazonSSMManagedInstanceCore",
+                "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore".into(),
+                true,
+            ),
+            managed(
+                "shop-assets-read",
+                "arn:aws:iam::111122223333:policy/shop-assets-read".into(),
+                false,
+            ),
+            Item::new(
+                "allow-parameters",
+                "allow-parameters",
+                vec![
+                    Cell::text("allow-parameters"),
+                    Cell::text("inline").tone(Tone::Accent),
+                    Cell::empty(),
+                ],
+            )
+            .state("inline"),
+        ]
+    }
+
+    fn access_keys(&self) -> Vec<Item> {
+        [
+            ("AKIAD3M0000000000001", "Active", 24 * 120, Some(2), "s3"),
+            (
+                "AKIAD3M0000000000002",
+                "Inactive",
+                24 * 700,
+                Some(24 * 400),
+                "ec2",
+            ),
+        ]
+        .iter()
+        .map(|(id, status, created, used, service)| {
+            Item::new(
+                *id,
+                *id,
+                vec![
+                    Cell::text(*id),
+                    Cell::text(*status).tone(if *status == "Active" {
+                        Tone::Good
+                    } else {
+                        Tone::Muted
+                    }),
+                    Cell::time(Some(self.ago(*created))),
+                    Cell::time(used.map(|hours| self.ago(hours))),
+                    Cell::muted(*service),
+                ],
+            )
+            .state(*status)
+        })
+        .collect()
+    }
+
+    fn databases(&self) -> Vec<Item> {
+        [
+            (
+                "shop-db",
+                "postgres 18.1",
+                "db.t4g.medium",
+                50,
+                "eu-central-1a",
+                24 * 400,
+            ),
+            (
+                "shop-analytics",
+                "mysql 8.4.6",
+                "db.t4g.small",
+                20,
+                "eu-central-1b",
+                24 * 90,
+            ),
+        ]
+        .iter()
+        .map(|(name, engine, class, storage, zone, hours)| {
+            let status = self.state().states.get(*name).cloned().unwrap_or_else(|| {
+                if *name == "shop-db" {
+                    "available"
+                } else {
+                    "stopped"
+                }
+                .into()
+            });
+            Item::new(
+                *name,
+                *name,
+                vec![
+                    Cell::text(*name),
+                    Cell::text(*engine),
+                    Cell::muted(*class),
+                    Cell::text(&status).tone(match status.as_str() {
+                        "available" => Tone::Good,
+                        "stopped" => Tone::Muted,
+                        _ => Tone::Warn,
+                    }),
+                    Cell::number(format!("{storage} GiB"), *storage),
+                    Cell::muted(*zone),
+                    Cell::time(Some(self.ago(*hours))),
+                ],
+            )
+            .state(status)
+            .opens(Kind::RdsSnapshots, Scope::Database((*name).to_owned()))
+        })
+        .collect()
+    }
+
+    fn db_snapshots(&self, database: &str) -> Vec<Item> {
+        let mut items: Vec<Item> = (0..3)
+            .map(|day| {
+                let id = format!("rds:{database}-2026-11-{:02}-03-10", 30 - day);
+                (id, "automated", 9 + 24 * day)
+            })
+            .chain([(format!("{database}-before-upgrade"), "manual", 24 * 60)])
+            .map(|(id, kind, hours)| {
+                Item::new(
+                    &id,
+                    &id,
+                    vec![
+                        Cell::text(&id),
+                        Cell::muted(kind),
+                        Cell::text("available").tone(Tone::Good),
+                        Cell::number("50 GiB", 50),
+                        Cell::time(Some(self.ago(hours))),
+                    ],
+                )
+                .state(kind)
+            })
+            .collect();
+        items.sort_by_key(|item| std::cmp::Reverse(item.cells[4].sort.clone()));
+        items
+    }
+
+    fn clusters(&self) -> Vec<Item> {
+        let arn = "arn:aws:ecs:eu-central-1:111122223333:cluster/shop";
+        vec![
+            Item::new(
+                arn,
+                "shop",
+                vec![
+                    Cell::text("shop"),
+                    Cell::text("ACTIVE").tone(Tone::Good),
+                    Cell::number("3", 3),
+                    Cell::number("4", 4),
+                    Cell::number("1", 1),
+                    Cell::number("0", 0),
+                ],
+            )
+            .opens(Kind::EcsServices, Scope::Cluster(arn.to_owned())),
+        ]
+    }
+
+    fn ecs_services(&self, cluster: &str) -> Vec<Item> {
+        [
+            ("shop-api", 2, 2, "completed", 42),
+            ("shop-web", 1, 2, "in progress", 17),
+            ("shop-worker", 1, 1, "completed", 9),
+        ]
+        .iter()
+        .map(|(name, running, desired, rollout, revision)| {
+            Item::new(
+                *name,
+                *name,
+                vec![
+                    Cell::text(*name),
+                    Cell::text("ACTIVE"),
+                    Cell::number(format!("{running}/{desired}"), *running).tone(
+                        if running < desired {
+                            Tone::Warn
+                        } else {
+                            Tone::Good
+                        },
+                    ),
+                    Cell::text(*rollout).tone(if *rollout == "completed" {
+                        Tone::Good
+                    } else {
+                        Tone::Accent
+                    }),
+                    Cell::muted("FARGATE"),
+                    Cell::muted(format!("{name}:{revision}")),
+                ],
+            )
+            .state(desired.to_string())
+            .logs(LogSource::CloudWatch {
+                group: format!("/ecs/{name}"),
+                stream: None,
+            })
+            .opens(
+                Kind::EcsTasks,
+                Scope::Service {
+                    cluster: cluster.to_owned(),
+                    service: (*name).to_owned(),
+                },
+            )
+        })
+        .collect()
+    }
+
+    fn tasks(&self, cluster: &str, service: &str) -> Vec<Item> {
+        let revision = match service {
+            "shop-api" => 42,
+            "shop-web" => 17,
+            _ => 9,
+        };
+        let container = service.trim_start_matches("shop-");
+        [
+            ("RUNNING", "healthy", 30, ""),
+            ("RUNNING", "healthy", 29, ""),
+            (
+                "STOPPED",
+                "unknown",
+                1,
+                "Essential container in task exited",
+            ),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(index, (status, health, hours, reason))| {
+            let seed = 0x5eed_0000_u64 + (service.len() * 16 + index) as u64;
+            let id = format!("{seed:016x}{:016x}", seed.wrapping_mul(0x9e37_79b9));
+            let arn = format!("arn:aws:ecs:eu-central-1:111122223333:task/shop/{id}");
+            let mut item = Item::new(
+                &arn,
+                &id,
+                vec![
+                    Cell::text(&id),
+                    Cell::text(*status).tone(if *status == "RUNNING" {
+                        Tone::Good
+                    } else {
+                        Tone::Muted
+                    }),
+                    Cell::text(*health).tone(if *health == "healthy" {
+                        Tone::Good
+                    } else {
+                        Tone::Muted
+                    }),
+                    Cell::muted(format!("{service}:{revision}")),
+                    Cell::time(Some(self.ago(*hours))),
+                    Cell::text(*reason).tone(Tone::Warn),
+                ],
+            )
+            .state(*status)
+            .logs(LogSource::CloudWatch {
+                group: format!("/ecs/{service}"),
+                stream: Some(format!("ecs/{container}/{id}")),
+            });
+            if *status == "RUNNING" {
+                item = item.shell(Shell::Task {
+                    cluster: cluster.to_owned(),
+                    task: arn.clone(),
+                    container: container.to_owned(),
+                });
+            }
+            item
+        })
+        .collect()
+    }
+
+    fn zones(&self) -> Vec<Item> {
+        [
+            (
+                "Z0D3M000000000000001",
+                "acme-shop.example",
+                false,
+                9,
+                "the shop",
+            ),
+            ("Z0D3M000000000000002", "internal.acme", true, 4, "VPC only"),
+        ]
+        .iter()
+        .map(|(id, name, private, records, comment)| {
+            Item::new(
+                *id,
+                *name,
+                vec![
+                    Cell::text(*name),
+                    if *private {
+                        Cell::text("private").tone(Tone::Accent)
+                    } else {
+                        Cell::muted("public")
+                    },
+                    Cell::number(records.to_string(), *records),
+                    Cell::muted(*id),
+                    Cell::muted(*comment),
+                ],
+            )
+            .state(if *private { "private" } else { "public" })
+            .opens(Kind::Route53Records, Scope::Zone((*id).to_owned()))
+        })
+        .collect()
+    }
+
+    fn records(&self, zone: &str) -> Vec<Item> {
+        let apex = if zone.ends_with('2') {
+            "internal.acme"
+        } else {
+            "acme-shop.example"
+        };
+        // name, type, TTL, value, routing, state
+        type Record<'a> = (String, &'a str, Option<i64>, String, &'a str, &'a str);
+        let records: Vec<Record> = vec![
+            (
+                apex.into(),
+                "SOA",
+                Some(900),
+                "ns-1.awsdns-01.org. awsdns-hostmaster.amazon.com. 1 7200 900 1209600 86400".into(),
+                "",
+                "apex",
+            ),
+            (
+                apex.into(),
+                "NS",
+                Some(172_800),
+                "ns-1.awsdns-01.org., ns-2.awsdns-02.co.uk., ns-3.awsdns-03.com., ns-4.awsdns-04.net."
+                    .into(),
+                "",
+                "apex",
+            ),
+            (
+                apex.into(),
+                "A",
+                None,
+                "alias → shop-alb-1234567890.eu-central-1.elb.amazonaws.com".into(),
+                "",
+                "alias",
+            ),
+            (
+                apex.into(),
+                "MX",
+                Some(3600),
+                "10 mail.acme-shop.example.".into(),
+                "",
+                "simple",
+            ),
+            (
+                apex.into(),
+                "TXT",
+                Some(300),
+                r#""v=spf1 include:amazonses.com -all""#.into(),
+                "",
+                "simple",
+            ),
+            (
+                format!("api.{apex}"),
+                "A",
+                Some(60),
+                "203.0.113.10".into(),
+                "weighted 90",
+                "routed",
+            ),
+            (
+                format!("api.{apex}"),
+                "A",
+                Some(60),
+                "203.0.113.11".into(),
+                "weighted 10",
+                "routed",
+            ),
+            (
+                format!("www.{apex}"),
+                "CNAME",
+                Some(300),
+                apex.into(),
+                "",
+                "simple",
+            ),
+        ];
+        records
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, kind, ttl, value, routing, state))| {
+                let set = (!routing.is_empty()).then(|| format!("api-{index}"));
+                Item::new(
+                    catalog::RecordId::format(&format!("{name}."), kind, set.as_deref()),
+                    &name,
+                    vec![
+                        Cell::text(&name),
+                        Cell::text(kind).tone(Tone::Accent),
+                        match ttl {
+                            Some(ttl) => Cell::number(ttl.to_string(), ttl),
+                            None => Cell::empty(),
+                        },
+                        if state == "alias" {
+                            Cell::muted(value)
+                        } else {
+                            Cell::text(value)
+                        },
+                        Cell::muted(routing),
+                    ],
+                )
+                .state(state)
+            })
+            .collect()
+    }
+
+    fn vaults(&self) -> Vec<Item> {
+        [("Default", 14, false, 24 * 600), ("shop-vault", 30, true, 24 * 300)]
+            .iter()
+            .map(|(name, points, locked, hours)| {
+                Item::new(
+                    *name,
+                    *name,
+                    vec![
+                        Cell::text(*name),
+                        Cell::number(points.to_string(), *points),
+                        if *locked {
+                            Cell::text("yes").tone(Tone::Good)
+                        } else {
+                            Cell::muted("no")
+                        },
+                        Cell::time(Some(self.ago(*hours))),
+                        Cell::muted(
+                            "arn:aws:kms:eu-central-1:111122223333:key/0d3m0000-0000-4000-8000-000000000001",
+                        ),
+                    ],
+                )
+                .opens(Kind::BackupRecoveryPoints, Scope::Vault((*name).to_owned()))
+            })
+            .collect()
+    }
+
+    fn recovery_points(&self, vault: &str) -> Vec<Item> {
+        [
+            ("shop-db", "RDS", "COMPLETED", 2_431_118_000_i64, 9),
+            ("shop-web-1", "EC2", "COMPLETED", 31_800_000_000, 10),
+            ("shop-db", "RDS", "COMPLETED", 2_401_552_000, 33),
+            ("shop-web-1", "EC2", "COMPLETED", 31_650_000_000, 34),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(index, (name, kind, status, size, hours))| {
+            let arn = format!(
+                "arn:aws:backup:eu-central-1:111122223333:recovery-point:{vault}-0d3m-{index:04}"
+            );
+            Item::new(
+                &arn,
+                *name,
+                vec![
+                    Cell::text(*name),
+                    Cell::muted(*kind),
+                    Cell::text(*status).tone(Tone::Good),
+                    Cell::number(bytes(*size as u64), *size),
+                    Cell::time(Some(self.ago(*hours))),
+                    Cell::time(Some(self.ago(hours - 24 * 35))),
+                ],
+            )
+        })
+        .collect()
+    }
+
+    fn backup_jobs(&self) -> Vec<Item> {
+        [
+            ("shop-db", "RDS", "RUNNING", 0_i64, "", 1),
+            ("shop-db", "RDS", "COMPLETED", 2_431_118_000, "", 9),
+            ("shop-web-1", "EC2", "COMPLETED", 31_800_000_000, "", 10),
+            (
+                "shop-assets",
+                "S3",
+                "FAILED",
+                0,
+                "Access denied: the role cannot read the bucket",
+                11,
+            ),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(index, (name, kind, state, size, message, hours))| {
+            let id = format!("0d3m0000-0000-4000-8000-{index:012}");
+            Item::new(
+                &id,
+                *name,
+                vec![
+                    Cell::time(Some(self.ago(*hours))),
+                    Cell::text(*name),
+                    Cell::muted(*kind),
+                    Cell::text(*state).tone(match *state {
+                        "COMPLETED" => Tone::Good,
+                        "FAILED" => Tone::Bad,
+                        _ => Tone::Accent,
+                    }),
+                    if *size > 0 {
+                        Cell::number(bytes(*size as u64), *size)
+                    } else {
+                        Cell::empty()
+                    },
+                    Cell::muted("shop-vault"),
+                    Cell::muted(*message),
+                ],
+            )
+            .state(*state)
+        })
+        .collect()
+    }
+
+    fn cost_months(&self) -> Vec<Item> {
+        let today = costs::today(self.now());
+        let start = today.first_of_month();
+        let amounts = [
+            301.18, 296.40, 310.02, 305.77, 322.15, 318.90, 331.42, 329.05, 342.88, 355.10, 361.73,
+            248.36,
+        ];
+        let periods = (0..12)
+            .rev()
+            .map(|back| {
+                (start - jiff::ToSpan::months(back))
+                    .strftime("%Y-%m-%d")
+                    .to_string()
+            })
+            .collect();
+        costs::month_items(
+            &Costs {
+                unit: "USD".into(),
+                periods,
+                rows: vec![("total".into(), amounts.to_vec())],
+            },
+            today,
+        )
+    }
+
+    fn cost_groups(&self, scope: &Scope, tag: Option<&str>) -> Vec<Item> {
+        let rows: &[(&str, f64, f64)] = match tag {
+            Some(_) => &[
+                ("Project$acme-shop", 318.20, 214.90),
+                ("Project$intranet", 21.44, 14.80),
+                ("Project$", 22.09, 18.66),
+            ],
+            None => &[
+                ("Amazon Elastic Compute Cloud - Compute", 121.90, 82.11),
+                ("Amazon Relational Database Service", 88.42, 59.70),
+                ("Amazon Elastic Container Service", 54.12, 37.96),
+                ("EC2 - Other", 31.07, 20.83),
+                ("Amazon Simple Storage Service", 24.51, 17.02),
+                ("AmazonCloudWatch", 12.33, 8.41),
+                ("AWS Backup", 9.68, 6.35),
+                ("Amazon Route 53", 2.04, 1.52),
+                ("AWS Key Management Service", 1.00, 0.67),
+                ("AWS Cost Explorer", 0.12, 0.08),
+            ],
+        };
+        let current = costs::today(self.now()).strftime("%Y-%m").to_string();
+        let complete = matches!(scope, Scope::Month(month) if *month < current);
+        // a whole month, and the part of the current one
+        let amounts = |full: f64, part: f64| {
+            if complete {
+                vec![full * 0.97, full]
+            } else {
+                vec![full, part]
+            }
+        };
+        costs::group_items(
+            &Costs {
+                unit: "USD".into(),
+                periods: vec!["before".into(), "month".into()],
+                rows: rows
+                    .iter()
+                    .map(|(key, full, part)| ((*key).to_owned(), amounts(*full, *part)))
+                    .collect(),
+            },
+            complete,
+            tag,
+        )
+    }
+
+    fn cost_tags(&self) -> Vec<Item> {
+        let tag = |key: &str, kind: &str| TagKey {
+            key: key.into(),
+            kind: kind.into(),
+            last_used: Some(self.ago(24).to_string()),
+        };
+        costs::tag_items(&[
+            tag("aws:createdBy", "AWSGenerated"),
+            tag("Environment", "UserDefined"),
+            tag("Project", "UserDefined"),
+        ])
+    }
 }
 
 #[async_trait]
@@ -940,6 +1645,25 @@ impl Backend for DemoBackend {
             (Kind::SsmParameters, _) => self.parameters(),
             (Kind::SsmDocuments, _) => self.documents(),
             (Kind::SsmCommands, _) => self.commands(),
+            (Kind::IamUsers, _) => self.users(),
+            (Kind::IamRoles, _) => self.roles(),
+            (Kind::IamPolicies, _) => self.policies(),
+            (Kind::IamAttachedPolicies, _) => self.attached_policies(),
+            (Kind::IamAccessKeys, _) => self.access_keys(),
+            (Kind::RdsInstances, _) => self.databases(),
+            (Kind::RdsSnapshots, Scope::Database(database)) => self.db_snapshots(database),
+            (Kind::EcsClusters, _) => self.clusters(),
+            (Kind::EcsServices, Scope::Cluster(cluster)) => self.ecs_services(cluster),
+            (Kind::EcsTasks, Scope::Service { cluster, service }) => self.tasks(cluster, service),
+            (Kind::Route53Zones, _) => self.zones(),
+            (Kind::Route53Records, Scope::Zone(zone)) => self.records(zone),
+            (Kind::BackupVaults, _) => self.vaults(),
+            (Kind::BackupRecoveryPoints, Scope::Vault(vault)) => self.recovery_points(vault),
+            (Kind::BackupJobs, _) => self.backup_jobs(),
+            (Kind::CostMonths, _) => self.cost_months(),
+            (Kind::CostServices, scope) => self.cost_groups(scope, None),
+            (Kind::CostTags, _) => self.cost_tags(),
+            (Kind::CostTagValues, Scope::CostTag(key)) => self.cost_groups(scope, Some(key)),
             _ => {
                 return Err(BackendError::Other(format!(
                     "the demo has no {kind:?} here"
@@ -957,28 +1681,11 @@ impl Backend for DemoBackend {
         item: &Item,
     ) -> Result<Details, BackendError> {
         self.wait().await;
-        let info = catalog::info(kind);
-        let fields = info
-            .columns
-            .iter()
-            .zip(&item.cells)
-            .map(|(column, cell)| {
-                let label = if column.title.is_empty() {
-                    "Status"
-                } else {
-                    column.title
-                };
-                let mut label = label.to_lowercase();
-                label[..1].make_ascii_uppercase();
-                (label, cell.text.clone())
-            })
-            .filter(|(_, value)| !value.is_empty())
-            .collect();
-        let mut sections = vec![Section {
-            title: info.title.trim_end_matches('s').to_owned(),
-            fields,
-        }];
-        if matches!(kind, Kind::Ec2Instances | Kind::S3Buckets) {
+        let mut sections = cell_details(kind, item).sections;
+        if matches!(
+            kind,
+            Kind::Ec2Instances | Kind::S3Buckets | Kind::RdsInstances
+        ) {
             sections.push(Section {
                 title: "Tags".into(),
                 fields: vec![
@@ -1054,6 +1761,36 @@ impl Backend for DemoBackend {
                 set_state("terminated");
                 Outcome::message(format!("Terminating {}", item.name))
             }
+            (Kind::RdsInstances, Action::Start) => {
+                set_state("available");
+                Outcome::message(format!("Starting {}", item.name))
+            }
+            (Kind::RdsInstances, Action::Stop) => {
+                set_state("stopped");
+                Outcome::message(format!(
+                    "Stopping {}; AWS starts it again after 7 days",
+                    item.name
+                ))
+            }
+            (_, Action::ShowDocument) => Outcome {
+                message: format!("Document of {}", item.name),
+                output: Some((
+                    format!("Policy · {}", item.name),
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "Version": "2012-10-17",
+                        "Statement": [{
+                            "Effect": "Allow",
+                            "Action": ["s3:GetObject", "s3:ListBucket"],
+                            "Resource": [
+                                "arn:aws:s3:::acme-shop-assets",
+                                "arn:aws:s3:::acme-shop-assets/*"
+                            ]
+                        }]
+                    }))
+                    .unwrap_or_default(),
+                )),
+                ..Outcome::default()
+            },
             (_, Action::PresignedUrl) => {
                 let bucket = match scope {
                     Scope::Folder { bucket, .. } | Scope::Object { bucket, .. } => bucket.as_str(),
@@ -1198,8 +1935,8 @@ impl Backend for DemoBackend {
         Ok(receiver)
     }
 
-    fn shell(&self, _target: &Target, _instance_id: &str, _command: Option<&str>) -> Handover {
-        Handover::Unsupported("the demo has no instance to open a shell on".into())
+    fn shell(&self, _target: &Target, _shell: &Shell) -> Handover {
+        Handover::Unsupported("the demo has nothing to open a shell on".into())
     }
 }
 
