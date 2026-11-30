@@ -1,0 +1,22 @@
+---
+source: crates/cloudeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" ◆ cloudeck   acme-prod  ·  eu-central-1 Frankfurt  ·  1111-2222-3333                                 PROTECTED   DEMO  "
+" Services                                                                                                               "
+"                                                                                                                        "
+"                                                                                                                        "
+"                            ██████╗██╗      ██████╗ ██╗   ██╗██████╗ ███████╗ ██████╗██╗  ██╗                           "
+"                           ██╔════╝██║     ██╔═══██╗██║   ██║██╔══██╗██╔════╝██╔════╝██║ ██╔╝                           "
+"                           ██║     ██║     ██║   ██║██║   ██║██║  ██║█████╗  ██║     █████╔╝                            "
+"                           ██║     ██║     ██║   ██║██║   ██║██║  ██║██╔══╝  ██║     ██╔═██╗                            "
+"                           ╚██████╗███████╗╚██████╔╝╚██████╔╝██████╔╝███████╗╚██████╗██║  ██╗                           "
+"                            ╚═════╝╚══════╝ ╚═════╝  ╚═════╝ ╚═════╝ ╚══════╝ ╚═════╝╚═╝  ╚═╝                           "
+"                                                                                                                        "
+"                           ✓ connected to acme-prod · eu-central-1 Frankfurt · 1111-2222-3333                           "
+"                                                                                                                        "
+"                                                 press  enter  to start                                                 "
+"                                                                                                                        "
+"                                         : jumps to any list   ? shows every key                                        "
+"                                                                                                                        "
+" enter start  : jump  P profile  R region  ? help  q quit                                                               "

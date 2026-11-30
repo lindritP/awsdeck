@@ -109,7 +109,9 @@ crates/cloudeck/          the TUI
   the start page reads anyway to count. `enter` opens that list at once with this page and reads it again. The side
   bar stays beside every view (the list open from it marked, a click opens another); `b` switches that off and on,
   for lists that need the width. Below 90 columns it is only on the start page and takes its whole width. The header is a bar (red for a protected profile);
-  while the credentials are checked a welcome screen shows where cloudeck connects to.
+  at the start a welcome screen with the logo shows where cloudeck connects to and stays until `enter`
+  (the start page loads behind it); a list to start with (`cloudeck ec2`) skips it, and switching profile or region
+  does not show it again.
 
 ## Name and logo
 

@@ -43,9 +43,12 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     app.areas.sidebar = Rect::default();
     app.areas.columns.clear();
     let status = app.session.as_ref().map(|s| &s.status);
-    if matches!(status, Some(Status::Checking | Status::LoggingIn)) {
+    if app.welcome() {
         render_welcome(app, frame, body);
-    } else if matches!(status, Some(Status::Connected(_))) {
+    } else if matches!(
+        status,
+        Some(Status::Connected(_) | Status::Checking | Status::LoggingIn)
+    ) {
         // the list opened from the start page, marked in the side bar
         let current = match app.views.get(1) {
             Some(View::List(list)) if list.scope == Scope::Region => Some(list.kind),
@@ -202,28 +205,52 @@ fn render_welcome(app: &App, frame: &mut Frame, area: Rect) {
     let mut lines = logo(&theme, usize::from(area.width.saturating_sub(2)));
     lines.push(Line::default());
     if let Some(session) = &app.session {
-        let doing = match session.status {
-            Status::LoggingIn => "logging in to ",
-            _ => "connecting to ",
+        let mut status = match &session.status {
+            Status::Connected(_) => vec![
+                Span::styled("✓ ", Style::new().fg(theme.success).bold()),
+                Span::styled("connected to ", Style::new().fg(theme.muted)),
+            ],
+            other => vec![
+                Span::styled(
+                    format!("{} ", SPINNER[app.spinner() % SPINNER.len()]),
+                    Style::new().fg(theme.accent),
+                ),
+                Span::styled(
+                    if matches!(other, Status::LoggingIn) {
+                        "logging in to "
+                    } else {
+                        "connecting to "
+                    },
+                    Style::new().fg(theme.muted),
+                ),
+            ],
         };
-        let mut status = vec![
-            Span::styled(
-                format!("{} ", SPINNER[app.spinner() % SPINNER.len()]),
-                Style::new().fg(theme.accent),
-            ),
-            Span::styled(doing, Style::new().fg(theme.muted)),
+        status.extend([
             Span::styled(session.profile.clone(), Style::new().fg(theme.text).bold()),
             Span::styled(" · ", Style::new().fg(theme.muted)),
             Span::styled(session.region.clone(), Style::new().fg(theme.text)),
-        ];
+        ]);
         if let Some(name) = regions::name(&session.region) {
             status.push(Span::styled(
                 format!(" {name}"),
                 Style::new().fg(theme.muted),
             ));
         }
+        if let Status::Connected(identity) = &session.status {
+            status.push(Span::styled(" · ", Style::new().fg(theme.muted)));
+            status.push(Span::styled(
+                account(&identity.account),
+                Style::new().fg(theme.text),
+            ));
+        }
         lines.push(Line::from(status));
     }
+    lines.push(Line::default());
+    lines.push(Line::from(vec![
+        Span::styled("press ", Style::new().fg(theme.muted)),
+        Span::styled(" enter ", theme.badge(theme.accent)),
+        Span::styled(" to start", Style::new().fg(theme.muted)),
+    ]));
     lines.push(Line::default());
     lines.push(Line::from(vec![
         Span::styled(":", Style::new().fg(theme.accent).bold()),
@@ -441,6 +468,14 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
                 add("esc", "cancel");
             }
         },
+        (None, _) if app.welcome() => {
+            add("enter", "start");
+            add(":", "jump");
+            add("P", "profile");
+            add("R", "region");
+            add("?", "help");
+            add("q", "quit");
+        }
         (None, View::Services(_)) => {
             if app.identity().is_some() {
                 add("enter", "open");

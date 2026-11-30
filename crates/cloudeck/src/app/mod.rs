@@ -274,6 +274,8 @@ pub struct App {
     pub notice: Option<Notice>,
     /// The start page's side bar beside the other views too; `b` switches it.
     pub sidebar: bool,
+    /// The welcome screen with the logo, at the start until `enter`.
+    welcome: bool,
     pub should_quit: bool,
     pub areas: Areas,
     pub now: Timestamp,
@@ -302,6 +304,7 @@ impl App {
             read_only: options.read_only,
             demo: options.demo,
             sidebar: true,
+            welcome: true,
             config: options.config,
             profiles: options.profiles,
             session: None,
@@ -362,6 +365,16 @@ impl App {
         self.tick as usize
     }
 
+    /// Whether the welcome screen shows: at the start, while connecting or connected, until `enter`.
+    pub fn welcome(&self) -> bool {
+        self.welcome
+            && self.views.len() == 1
+            && matches!(
+                self.session.as_ref().map(|s| &s.status),
+                Some(Status::Checking | Status::LoggingIn | Status::Connected(_))
+            )
+    }
+
     pub fn identity(&self) -> Option<&Identity> {
         match &self.session.as_ref()?.status {
             Status::Connected(identity) => Some(identity),
@@ -398,6 +411,8 @@ impl App {
     }
 
     fn push(&mut self, view: View) -> Vec<Effect> {
+        // a list opened another way (`:`, or the one to start with) ends the welcome too
+        self.welcome = false;
         self.views.push(view);
         self.poll()
     }

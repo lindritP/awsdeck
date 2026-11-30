@@ -115,6 +115,9 @@ fn connected() -> App {
         }),
     });
     answer(&mut app, effects);
+    // past the welcome screen
+    let effects = key(&mut app, KeyCode::Enter);
+    answer(&mut app, effects);
     app
 }
 
@@ -173,6 +176,19 @@ fn a_click_in_the_side_bar_opens_that_list() {
         panic!("a list");
     };
     assert_eq!(list.kind, Kind::Ec2Instances);
+}
+
+#[test]
+fn welcome_once_connected() {
+    let mut app = app();
+    app.update(Msg::Identity {
+        generation: 1,
+        result: Ok(Identity {
+            account: "111122223333".into(),
+            arn: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Admin_0f1e/demo".into(),
+        }),
+    });
+    insta::assert_snapshot!(draw(&mut app));
 }
 
 #[test]

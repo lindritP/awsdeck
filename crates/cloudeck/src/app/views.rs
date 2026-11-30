@@ -569,6 +569,10 @@ impl App {
     }
 
     pub(super) fn on_view_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        if self.welcome() && key.code == KeyCode::Enter {
+            self.welcome = false;
+            return self.poll();
+        }
         // a filter or pattern being typed takes every key
         match self.view_mut() {
             View::List(list) if list.filtering => return self.on_filter_key(key),

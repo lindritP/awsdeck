@@ -142,6 +142,9 @@ fn connected(options: Options) -> App {
         result: Ok(identity()),
     });
     answer(&mut app, &effects);
+    // past the welcome screen
+    let effects = key(&mut app, KeyCode::Enter);
+    answer(&mut app, &effects);
     app
 }
 
@@ -420,6 +423,48 @@ fn a_list_from_the_start_page_shows_its_first_page_at_once_and_reads_it_again() 
     let [(Kind::Ec2Instances, Scope::Region, None)] = &list_requests(&effects)[..] else {
         panic!("the first page again");
     };
+}
+
+#[test]
+fn the_welcome_stays_until_enter_which_opens_nothing_else() {
+    let mut app = app(Options {
+        profile_arg: Some("prod".into()),
+        ..Options::default()
+    });
+    app.start();
+    assert!(app.welcome(), "while connecting");
+    let effects = app.update(Msg::Identity {
+        generation: 1,
+        result: Ok(identity()),
+    });
+    answer(&mut app, &effects);
+    assert!(app.welcome(), "also once connected");
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.welcome());
+    assert!(
+        matches!(app.view(), View::Services(_)),
+        "the start page, no list"
+    );
+    // another region later: no welcome again
+    app.run_command("region eu-west-1").unwrap();
+    assert!(!app.welcome());
+}
+
+#[test]
+fn a_list_to_start_with_skips_the_welcome() {
+    let mut app = app(Options {
+        profile_arg: Some("prod".into()),
+        start: Some("s3".into()),
+        ..Options::default()
+    });
+    app.start();
+    app.update(Msg::Identity {
+        generation: 1,
+        result: Ok(identity()),
+    });
+    assert!(!app.welcome());
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.welcome(), "not on the way back either");
 }
 
 #[test]
