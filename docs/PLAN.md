@@ -1,107 +1,79 @@
 # Plan
 
-Decided on 2026-11-30. Update this file when a decision changes.
+Re-planned on 2026-11-30: awsdeck is a general resource browser in the style of k9s. The project dashboard of v0.2
+(and `.awsdeck.toml`) is gone; its building blocks live on as actions on resources.
 
 ## Requirements
 
 | Area | Decision |
 |---|---|
-| Goal | General open-source AWS TUI: the start page is a **project dashboard**, below it a k9s-style resource browser |
-| Project knowledge | Detect what can be detected (tags, SSM, `docker compose ls`); the rest comes from `.awsdeck.toml` in the project's repo |
-| Stack | Rust, Ratatui 0.30, crossterm, tokio, the official `aws-sdk-rust` |
-| Actions | Full set, guarded by type-to-confirm, `--read-only`, protected profiles and an action log |
-| Accounts | One profile and one region active at a time; switch with `P` / `R`; SSO login from inside the tool |
-| Logs | Docker hosts through SSM (`docker logs`), Lambda/ECS through CloudWatch Live Tail |
-| UI | English, dashboard tiles, `:` commands, `/` filter, mouse, themes, auto-refresh, warnings |
-| Extras | `--demo` with made-up data; AI chat later |
+| Goal | General open-source AWS TUI in the style of k9s: works in any account, no configuration |
+| What sets it apart | Tag views across services (with costs), safety (protected profiles, typed names, read-only, action log), fast and good-looking |
+| Start page | The list of services with the number of resources |
+| Navigation | `:` command line with suggestions and aliases, `/` filter, `enter` drills down (breadcrumbs), `d` details (structured, `J` for the raw AWS JSON), `o`/`O` sort, `space` + `=` compare two resources |
+| Actions | Full set; `a` opens the menu of a resource, frequent ones have their own key. Dangerous ones need confirmation, the resource name typed on protected profiles |
+| Large accounts | Pages of up to 1000 items, the next page loads when the list is scrolled to its end |
+| Paid APIs | Cost Explorer only on request and cached on disk; Live Tail with a note on its price |
+| Accounts | One profile and one region at a time; switch with `P` / `R`; SSO login from inside the tool |
+| Stack | Rust, Ratatui, the official `aws-sdk-rust`; the AWS CLI for login, shells and the raw JSON |
 | Distribution | GitHub, Homebrew tap, crates.io; MIT OR Apache-2.0; macOS and Linux |
+
+## Services
+
+| Service | Views | Actions |
+|---|---|---|
+| EC2 | Instances, Volumes, Elastic IPs, Security Groups → rules | start, stop, reboot, terminate, shell (SSM), Docker containers → logs and shell (SSM), add and remove rules, snapshot, release, delete |
+| S3 | Buckets → folders → objects → versions | download, upload, delete, restore a version, presigned URL |
+| Lambda | Functions → aliases, logs | invoke, logs |
+| CloudWatch Logs | Groups → streams → events | search, Live Tail, retention, delete |
+| ECR | Repositories → images | scan findings, delete, copy the pull command |
+| IAM | Users, roles, policies → document | deactivate and delete access keys, attach and detach policies |
+| RDS | Databases → snapshots | start, stop, reboot, snapshot |
+| ECS | Clusters → services → tasks | force a new deployment, change the desired count, stop a task, exec shell, logs |
+| SSM | Parameters, documents, command history | show (masked) and change parameters, run a document |
+| Route 53 | Zones → records | create, change, delete records |
+| AWS Backup | Vaults → recovery points, jobs | start a backup now |
+| Cost Explorer | by service, month and tag | read only, cached |
 
 ## Architecture
 
 ```
-crates/awsdeck-core/     headless: config, AWS access, models, cache, actions, warning rules
-  backend/               trait Backend -> AwsBackend (real) | DemoBackend (fixtures)
-  project/               detect the project, read .awsdeck.toml
-  resources/             registry: list/describe/actions per resource
-  audit/                 action log (JSONL)
-crates/awsdeck/          the TUI binary
-  app.rs                 event loop: key/mouse/tick/results -> message -> update -> render
-  views/                 dashboard, list, detail, logs, confirm, profile_picker, help
-  theme/                 catppuccin, nord, gruvbox, dracula, terminal
+crates/awsdeck-core/     no terminal: settings, profiles, AWS access, the resource catalogue
+  resource.rs            what every list shows: items with cells, details, actions, where Enter leads
+  catalog.rs             the kinds of resources: names, aliases, columns
+  services/              one module per AWS service: SDK calls → items, details, actions
+  backend/               trait Backend → AwsBackend | DemoBackend (made-up data for --demo and tests)
+crates/awsdeck/          the TUI
+  app/                   state machine: message in, effects out; a stack of views
+  ui/                    drawing
 ```
 
-Rules:
-
-- AWS calls never block the UI. They run as tokio tasks and send their results back over a channel.
-- Everything goes through the `Backend` trait, so the demo mode and the tests need no AWS account.
-- For `aws sso login`, an SSM shell or a container shell the TUI is suspended, the terminal handed over and restored
-  afterwards.
-- Runtime needs: AWS CLI v2 and session-manager-plugin for login and shell, `tofu`/`terraform` for the drift check.
-  The tool checks for them at start and says what is missing.
-
-## Project file
-
-`[project]`, `[server]`, `[deploy]`, `[health]` and `[backups]` exist since v0.2, as described in the README. Planned
-for v0.3:
-
-```toml
-[project]
-tag = { key = "Project", value = "fliesen-office" }   # costs by project
-
-[settings]
-parameter_path = "/fliesen-office/prod"
-
-[infra]
-dir  = "infra"
-tool = "tofu"
-
-[[actions]]
-name    = "Run DB backup now"
-ssm     = "systemctl start fliesen-office-backup"
-confirm = "simple"
-```
-
-Global settings live in `~/.config/awsdeck/config.toml`: theme, `protected_profiles`, refresh intervals, `read_only`.
-
-## How each feature works
-
-| Feature | Implementation |
-|---|---|
-| Server | EC2 state, SSM online, CPU (CloudWatch). Memory, disk, uptime and pending reboot (`dnf needs-restarting -r`) through SSM |
-| Containers | `docker compose ps` and `docker stats` through SSM. Logs with `docker logs --tail --since`, polled every few seconds (24,000 characters per call at most) |
-| Deployments | Running commit from `docker inspect`, matched with ECR by digest. History from `ListCommands`. Redeploy: pick a tag, confirm, `SendCommand` |
-| Backups | Newest object under the S3 prefix (age, size), plus AWS Backup jobs and recovery points |
-| App health | HTTP check, expiry of the TLS certificate, DNS record points to the Elastic IP |
-| Costs | Cost Explorer (us-east-1) by service and project tag. Cached on disk, since every request costs 1 cent. Reload by hand only, with "as of ..." |
-| Parameter Store | Names and types. Values only on a key press and masked. Change with masked input, then the hint "redeploy needed" |
-| Shell | `s` opens a shell on the server, `S` one in the selected container (`AWS-StartInteractiveCommand` + `docker exec`) |
-| S3 / ECR | Browse, versions, download, upload, delete, Glacier restore. Images with scan findings and a "deployed" mark |
-| Infra drift | `tofu plan -detailed-exitcode` as a child process, started by hand. Exit code 2 means drift and raises a warning |
-| Warnings | Backup older than 26 h, failed backup job, certificate expires in under 14 days, container not healthy, SSM offline, disk above 85 %, reboot pending, drift |
+- AWS calls never block the UI: they run as tokio tasks and send their results back with the ID of the view that
+  asked, so an answer for a view that was closed is dropped.
+- The raw JSON comes from the AWS CLI (`aws ec2 describe-instances --output json`): the Rust SDK cannot give back
+  AWS's own JSON, and the CLI is needed for login and shells anyway.
+- The SDK crates are large (`aws-sdk-ec2` alone takes 90 s to compile); CI caches them and runs on macOS only weekly
+  and for releases.
 
 ## Phases
 
 | Version | Content | Done when |
 |---|---|---|
-| 0 - Setup | Repo, workspace, CI, licence files | `cargo run` shows an empty TUI, CI is green |
-| 0.1 - Foundation | Async event loop, mouse, themes, config, profile picker + SSO login, header (account, region, PROTECTED/READ-ONLY), confirmation rules and action log (core), demo backend, snapshot tests | `awsdeck --demo` runs. With an expired SSO session the login starts and the app continues afterwards |
-| 0.2 - Project dashboard | Tiles for server, containers + logs, shell, health, backups, deployments + redeploy, warnings, auto-refresh. The confirm dialog, with the first action that needs it (redeploy) | A small EC2 + Docker Compose project can be run day to day without the console |
-| 0.3 - Operations | Costs, Parameter Store, infra drift, custom `[[actions]]` | A password change works entirely in the TUI (change the parameter, redeploy) |
-| 0.4 - Browser I | Resource registry, `:` commands, filter, detail view. EC2/SG, S3, ECR, SSM, Backup | Works in an account without `.awsdeck.toml` |
-| 0.5 - Browser II | CloudWatch (metrics, alarms, Live Tail), IAM, Lambda, RDS, ECS, Route 53 | All twelve services are covered |
-| 1.0 - Release | README with GIF (vhs + demo mode), docs, `cargo-dist` to GitHub Releases, Homebrew tap and crates.io | `brew install lindritP/tap/awsdeck` works |
-| later | AI chat (read-only tools) | |
+| 0.1 | Foundation: event loop, profiles, SSO login, themes, settings, demo backend | done |
+| 0.2 | Project dashboard | done, replaced by the browser in 0.3 |
+| 0.3 | CI on Linux only for pushes. Dashboard removed. The browser: service list, `:` commands, filter, sorting, drill-down, details with raw JSON, action menu, input forms, paging. EC2 and S3 with all their actions | Instances and buckets can be browsed in any account, a shell opened and files downloaded |
+| 0.4 | Lambda, CloudWatch Logs, ECR, SSM | Logs and parameters without the console |
+| 0.5 | IAM, RDS, ECS, Route 53, AWS Backup, Cost Explorer | All twelve services |
+| 0.6 | Tag views with costs per tag, compare, polish and speed | `:tag Project=…` shows a whole project |
+| 1.0 | README with GIF, Homebrew, crates.io | `brew install lindritP/tap/awsdeck` works |
 
 ## Testing
 
-State is unit-tested (`update` as a pure function), screens with `ratatui::backend::TestBackend` and `insta`
-snapshots. Integration tests against moto are optional.
+The app is a state machine (`App::update`: message in, effects out), tested without AWS or a terminal. Screens are
+tested with `ratatui::backend::TestBackend` and `insta` snapshots, with fixed data and a fixed clock.
 
 ## Risks
 
-- Compile time and binary size: the Rust SDK is many large crates. Only the needed features, `lto` and `strip` in
-  release builds.
-- "AWS" in the name: AWS's trademark guidelines discourage it. Common for small open-source tools, but a rename may
-  become necessary.
-- Full actions on production: profiles listed in `protected_profiles` need an extra confirmation.
-- Logs through SSM are polled, not streamed. Good enough for Docker hosts, and no agent is needed on the server.
+- "AWS" in the name: AWS's trademark guidelines discourage it; a rename may become necessary.
+- Full actions in production: protected profiles need the name typed, read-only mode blocks all changes.
+- Logs of Docker containers come through SSM Run Command: polled, not streamed, and visible in the command history.

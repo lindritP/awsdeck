@@ -1,13 +1,9 @@
 ---
-source: crates/awsdeck/src/ui.rs
-expression: draw(&mut app)
+source: crates/awsdeck/src/ui/tests.rs
+expression: "draw_sized(&mut app, 90, 10)"
 ---
 " awsdeck  no profile                                                                      "
-"                                                                                          "
-"                                                                                          "
-"                                                                                          "
-"                                                                                          "
-"                                                                                          "
+" Services                                                                                 "
 "                                                                                          "
 "  ╭ Session ───────────────────────────────────────────────────────────────────────────╮  "
 "  │                                                                                    │  "
@@ -15,10 +11,4 @@ expression: draw(&mut app)
 "  │  Set one up with `aws configure sso`, then start awsdeck again.                    │  "
 "  │                                                                                    │  "
 "  ╰────────────────────────────────────────────────────────────────────────────────────╯  "
-"                                                                                          "
-"                                                                                          "
-"                                                                                          "
-"                                                                                          "
-"                                                                                          "
-"                                                                                          "
-" P profile   R region   r refresh   l log in   ? help   q quit                            "
+" enter open  : jump  P profile  R region  ? help  q quit                                  "

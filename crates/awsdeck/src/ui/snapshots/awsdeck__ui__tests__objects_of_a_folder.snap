@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services › S3 Buckets › acme-shop-assets › invoices/                                                                   "
+"╭ invoices/ 4 ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮"
+"│ NAME                                                                        SIZE        CLASS           MODIFIED     │"
+"│ 2025/                                                                                                                │"
+"│ INV-1001.pdf                                                                84.2 KB     STANDARD        2 days ago   │"
+"│ INV-1002.pdf                                                                91.9 KB     STANDARD        26 h ago     │"
+"│ INV-1003.pdf                                                                77.3 KB     STANDARD        3 h ago      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" enter open  d details  a actions  U upload  / filter  o sort  esc back                                                 "

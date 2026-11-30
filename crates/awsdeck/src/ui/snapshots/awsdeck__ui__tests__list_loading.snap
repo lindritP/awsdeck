@@ -1,0 +1,12 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: "draw_sized(&mut app, 100, 8)"
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333          PROTECTED   DEMO  "
+" Services › EC2 Elastic IPs                                                                         "
+"╭ EC2 Elastic IPs ⠋ ───────────────────────────────────────────────────────────────────────────────╮"
+"│ NAME                         PUBLIC IP         ALLOCATION                   INSTANCE             │"
+"│                                                                                                  │"
+"│ loading…                                                                                         │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" / filter  o sort  esc back                                                                         "

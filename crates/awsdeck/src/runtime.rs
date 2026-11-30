@@ -5,6 +5,7 @@ use std::{io, sync::Arc, time::Duration};
 use awsdeck_core::{
     audit::ActionLog,
     backend::{Backend, Handover},
+    model::Target,
 };
 use color_eyre::Result;
 use crossterm::event::{Event, KeyEventKind};
@@ -78,16 +79,18 @@ impl Runtime {
             }
             Effect::Fetch {
                 generation,
+                view,
                 target,
                 request,
             } => {
                 let backend = Arc::clone(&self.backend);
                 let sender = sender.clone();
                 tokio::spawn(async move {
-                    let response = fetch(backend.as_ref(), &target, request).await;
+                    let response = fetch(backend.as_ref(), &target, *request).await;
                     let _ = sender.send(Msg::Fetched {
                         generation,
-                        response,
+                        view,
+                        response: Box::new(response),
                     });
                 });
             }
@@ -100,21 +103,26 @@ impl Runtime {
             }
             Effect::Shell {
                 target,
-                instance_id,
+                instance,
                 command,
             } => {
-                let handover = self
-                    .backend
-                    .shell(&target, &instance_id, command.as_deref());
+                let handover = self.backend.shell(&target, &instance, command.as_deref());
                 let result = self.hand_over(tui, handover).await?;
-                let _ = sender.send(Msg::ShellFinished { result });
+                let _ = sender.send(Msg::Finished { result });
+            }
+            Effect::Copy(text) => {
+                if let Err(error) = tui.copy(&text) {
+                    let _ = sender.send(Msg::Failed(format!(
+                        "Cannot copy: {error}. The text: {text}"
+                    )));
+                }
             }
             Effect::Record(entry) => {
                 if let Some(log) = &self.action_log
                     && let Err(error) = log.record(&entry)
                 {
-                    let _ = sender.send(Msg::ActionLogFailed(format!(
-                        "{}: {error}",
+                    let _ = sender.send(Msg::Failed(format!(
+                        "Cannot write the action log {}: {error}",
                         log.path().display()
                     )));
                 }
@@ -141,58 +149,40 @@ impl Runtime {
     }
 }
 
-async fn fetch(
-    backend: &dyn Backend,
-    target: &awsdeck_core::model::Target,
-    request: Request,
-) -> Response {
+async fn fetch(backend: &dyn Backend, target: &Target, request: Request) -> Response {
     match request {
-        Request::Server { selector } => Response::Server(backend.server(target, &selector).await),
-        Request::Host {
-            instance_id,
-            compose_project,
-        } => Response::Host(
-            backend
-                .host(target, &instance_id, compose_project.as_deref())
-                .await,
-        ),
-        Request::Health { url, expect } => {
-            Response::Health(backend.health(&url, expect.as_deref()).await)
+        Request::List { kind, scope, token } => {
+            let continued = token.is_some();
+            let result = backend.list(target, kind, &scope, token).await;
+            Response::List {
+                kind,
+                continued,
+                result,
+            }
         }
-        Request::Releases { deploy } => Response::Releases(backend.releases(target, &deploy).await),
-        Request::Deployments { deploy } => {
-            Response::Deployments(backend.deployments(target, &deploy).await)
+        Request::Describe { kind, scope, item } => {
+            Response::Describe(backend.describe(target, kind, &scope, &item).await)
         }
-        Request::S3Backup { bucket, prefix } => {
-            Response::S3Backup(backend.newest_object(target, &bucket, &prefix).await)
+        Request::Raw { kind, scope, item } => {
+            Response::Raw(backend.raw(target, kind, &scope, &item).await)
         }
-        Request::BackupJobs { vault } => {
-            Response::BackupJobs(backend.backup_jobs(target, &vault).await)
+        Request::Act(pending) => {
+            let result = backend
+                .act(
+                    target,
+                    pending.kind,
+                    &pending.scope,
+                    &pending.item,
+                    pending.spec.action,
+                    &pending.inputs,
+                )
+                .await;
+            Response::Act { pending, result }
         }
         Request::Logs {
-            instance_id,
+            instance,
             container,
             since,
-        } => {
-            let result = backend.logs(target, &instance_id, &container, since).await;
-            Response::Logs { container, result }
-        }
-        Request::StartDeploy {
-            instance_id,
-            deploy,
-            release,
-        } => {
-            let result = backend
-                .start_deploy(target, &instance_id, &deploy, &release)
-                .await;
-            Response::DeployStarted { release, result }
-        }
-        Request::CommandRun {
-            instance_id,
-            command_id,
-        } => {
-            let result = backend.command_run(target, &command_id, &instance_id).await;
-            Response::CommandRun { command_id, result }
-        }
+        } => Response::Logs(backend.logs(target, &instance, &container, since).await),
     }
 }

@@ -1,15 +1,16 @@
-//! Draws the app. Reads the state, changes nothing but `App::areas` (for the mouse) and the scroll state of lists.
+//! Draws the app. Reads the state, changes nothing but `App::areas` (for the mouse) and the scroll position of lists.
 
-mod dashboard;
-mod deploy;
+mod details;
 mod format;
+mod list;
 mod logs;
+mod services;
 
-use awsdeck_core::{guard::Confirmation, regions};
+use awsdeck_core::{catalog, guard::Confirmation, regions};
 use ratatui::{
     Frame,
     layout::{Constraint, Flex, Layout, Rect},
-    style::{Modifier, Style, Stylize},
+    style::{Color, Modifier, Style, Stylize},
     text::{Line, Span, Text},
     widgets::{
         Block, BorderType, Clear, HighlightSpacing, List, ListItem, Padding, Paragraph, Wrap,
@@ -17,15 +18,17 @@ use ratatui::{
 };
 
 use crate::{
-    app::{App, Confirm, NoticeKind, Overlay, Status, View},
+    app::{ActionMenu, App, CommandLine, Confirm, Form, NoticeKind, Overlay, Status, View},
     picker::Picker,
+    theme::Theme,
 };
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const LABEL_WIDTH: usize = 10;
 
 pub fn render(app: &mut App, frame: &mut Frame) {
-    let [header, body, footer] = Layout::vertical([
+    let [header, crumbs, body, footer] = Layout::vertical([
+        Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Fill(1),
         Constraint::Length(1),
@@ -33,17 +36,26 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     .areas(frame.area());
 
     render_header(app, frame, header);
-    app.areas.tiles.clear();
+    render_crumbs(app, frame, crumbs);
     app.areas.rows = Rect::default();
-    // taken out while drawing: views keep scroll state that drawing updates
-    let mut view = std::mem::replace(&mut app.view, View::Dashboard);
-    match &mut view {
-        View::Dashboard if app.shows_dashboard() => dashboard::render(app, frame, body),
-        View::Dashboard => render_session(app, frame, body),
-        View::Logs(logs) => logs::render(app, logs, frame, body),
-        View::Deploy(deploy) => deploy::render(app, deploy, frame, body),
+    app.areas.columns.clear();
+    let usable = matches!(
+        app.session.as_ref().map(|s| &s.status),
+        Some(Status::Connected(_) | Status::Checking | Status::LoggingIn)
+    );
+    if usable {
+        // taken out while drawing: lists keep their scroll position, and `app.areas` changes
+        let mut view = app.views.pop().expect("the service list is always there");
+        match &mut view {
+            View::Services(services) => services::render(app, services, frame, body),
+            View::List(list) => list::render(app, list, frame, body),
+            View::Details(details) => details::render(app, details, frame, body),
+            View::Logs(logs) => logs::render(app, logs, frame, body),
+        }
+        app.views.push(view);
+    } else {
+        render_session(app, frame, body);
     }
-    app.view = view;
     render_footer(app, frame, footer);
 
     app.areas.overlay = Rect::default();
@@ -57,9 +69,24 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         Some(Overlay::Help) => render_help(app, frame, area),
         Some(Overlay::Login) => render_login(app, frame, area),
         Some(Overlay::Confirm(confirm)) => render_confirm(app, confirm, frame, area),
+        Some(Overlay::Command(command)) => render_command(app, command, frame, area),
+        Some(Overlay::Actions(menu)) => render_menu(app, menu, frame, area),
+        Some(Overlay::Form(form)) => render_form(app, form, frame, area),
         None => {}
     }
     app.overlay = overlay;
+}
+
+pub(super) fn tone(theme: &Theme, tone: awsdeck_core::resource::Tone) -> Color {
+    use awsdeck_core::resource::Tone;
+    match tone {
+        Tone::Normal => theme.text,
+        Tone::Muted => theme.muted,
+        Tone::Good => theme.success,
+        Tone::Warn => theme.warning,
+        Tone::Bad => theme.danger,
+        Tone::Accent => theme.accent,
+    }
 }
 
 fn render_header(app: &mut App, frame: &mut Frame, area: Rect) {
@@ -96,13 +123,6 @@ fn render_header(app: &mut App, frame: &mut Frame, area: Rect) {
         Span::styled(" awsdeck ", theme.badge(theme.accent)),
         Span::raw(" "),
     ];
-    if let Some(project) = &app.project {
-        spans.push(Span::styled(
-            project.project.name.clone(),
-            Style::new().fg(theme.text).bold(),
-        ));
-        spans.push(Span::raw("  "));
-    }
     app.areas.profile = Rect::default();
     app.areas.region = Rect::default();
 
@@ -158,6 +178,32 @@ fn render_header(app: &mut App, frame: &mut Frame, area: Rect) {
     frame.render_widget(Line::from(spans), area);
 }
 
+/// `Services › EC2 Instances › shop-web-1 › Security Groups`, each part clickable.
+fn render_crumbs(app: &mut App, frame: &mut Frame, area: Rect) {
+    let theme = app.theme;
+    app.areas.crumbs.clear();
+    let mut spans = vec![Span::raw(" ")];
+    let last = app.views.len() - 1;
+    for (depth, view) in app.views.iter().enumerate() {
+        if depth > 0 {
+            spans.push(Span::styled(" › ", Style::new().fg(theme.muted)));
+        }
+        let style = if depth == last {
+            Style::new().fg(theme.accent).bold()
+        } else {
+            Style::new().fg(theme.text)
+        };
+        let title = view.title();
+        let x = area.x + width(&spans);
+        let span = Span::styled(title, style);
+        app.areas
+            .crumbs
+            .push((depth, Rect::new(x, area.y, span.width() as u16, 1)));
+        spans.push(span);
+    }
+    frame.render_widget(Line::from(spans), area);
+}
+
 fn render_session(app: &App, frame: &mut Frame, area: Rect) {
     let theme = app.theme;
     let card_width = area.width.saturating_sub(4).min(100);
@@ -200,9 +246,8 @@ fn render_session(app: &App, frame: &mut Frame, area: Rect) {
             ]));
         }
         Some(session) => {
-            let profile = app.profile(&session.profile);
             let mut profile_line = vec![label("Profile"), value(session.profile.clone())];
-            if let Some(profile) = profile {
+            if let Some(profile) = app.profile(&session.profile) {
                 profile_line.push(Span::styled(
                     format!(" · {}", profile.kind.label()),
                     Style::new().fg(theme.muted),
@@ -212,7 +257,6 @@ fn render_session(app: &App, frame: &mut Frame, area: Rect) {
                 profile_line.push(Span::styled(" · protected", Style::new().fg(theme.danger)));
             }
             lines.push(Line::from(profile_line));
-
             let mut region_line = vec![label("Region"), value(session.region.clone())];
             if let Some(name) = regions::name(&session.region) {
                 region_line.push(Span::styled(
@@ -221,39 +265,12 @@ fn render_session(app: &App, frame: &mut Frame, area: Rect) {
                 ));
             }
             lines.push(Line::from(region_line));
-
-            let (account_text, arn) = match &session.status {
-                Status::Connected(identity) => (account(&identity.account), identity.arn.clone()),
-                _ => ("—".to_owned(), "—".to_owned()),
-            };
-            lines.push(Line::from(vec![label("Account"), value(account_text)]));
-            lines.extend(wrapped("Identity", &arn, Style::new().fg(theme.text)));
-
-            let spinner = SPINNER[app.spinner() % SPINNER.len()];
             match &session.status {
-                Status::Checking => lines.push(Line::from(vec![
-                    label("Status"),
-                    Span::styled(
-                        format!("{spinner} checking credentials…"),
-                        Style::new().fg(theme.accent),
-                    ),
-                ])),
-                Status::LoggingIn => lines.push(Line::from(vec![
-                    label("Status"),
-                    Span::styled(
-                        format!("{spinner} logging in…"),
-                        Style::new().fg(theme.accent),
-                    ),
-                ])),
-                Status::Connected(_) => lines.push(Line::from(vec![
-                    label("Status"),
-                    Span::styled("● connected", Style::new().fg(theme.success)),
-                ])),
                 Status::LoginRequired => lines.push(Line::from(vec![
                     label("Status"),
                     Span::styled("● login required", Style::new().fg(theme.warning)),
                     Span::styled(" · press ", Style::new().fg(theme.muted)),
-                    Span::styled("l", Style::new().fg(theme.accent).bold()),
+                    Span::styled("L", Style::new().fg(theme.accent).bold()),
                     Span::styled(" to log in", Style::new().fg(theme.muted)),
                 ])),
                 Status::Failed(error) => {
@@ -262,20 +279,16 @@ fn render_session(app: &App, frame: &mut Frame, area: Rect) {
                         &format!("● {error}"),
                         Style::new().fg(theme.danger),
                     ));
+                    lines.push(Line::default());
+                    lines.push(Line::from(vec![
+                        Span::styled("Press ", Style::new().fg(theme.muted)),
+                        Span::styled("P", Style::new().fg(theme.accent).bold()),
+                        Span::styled(" for another profile, ", Style::new().fg(theme.muted)),
+                        Span::styled("r", Style::new().fg(theme.accent).bold()),
+                        Span::styled(" to try again.", Style::new().fg(theme.muted)),
+                    ]));
                 }
-            }
-            lines.push(Line::default());
-            match &app.project {
-                Some(project) => lines.extend(wrapped(
-                    "Project",
-                    &format!("{}: the dashboard opens once the credentials work.", project.project.name),
-                    Style::new().fg(theme.muted),
-                )),
-                None => lines.extend(wrapped(
-                    "Project",
-                    "none: put a .awsdeck.toml into the project's folder for a dashboard (see the README).",
-                    Style::new().fg(theme.muted),
-                )),
+                _ => {}
             }
         }
     }
@@ -306,73 +319,111 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
         frame.render_widget(Line::from(format!(" {}", notice.text)).fg(color), area);
         return;
     }
-    let hints: &[(&str, &str)] = match (&app.overlay, &app.view) {
-        (Some(Overlay::Profiles(picker) | Overlay::Regions(picker)), _) if picker.filtering => &[
-            ("type", "filter"),
-            ("↑↓", "move"),
-            ("enter", "choose"),
-            ("esc", "clear"),
-        ],
-        (Some(Overlay::Profiles(_)), _) => &[
-            ("j/k", "move"),
-            ("/", "filter"),
-            ("enter", "choose"),
-            ("l", "log in"),
-            ("esc", "close"),
-        ],
-        (Some(Overlay::Regions(_)), _) => &[
-            ("j/k", "move"),
-            ("/", "filter"),
-            ("enter", "choose"),
-            ("esc", "close"),
-        ],
-        (Some(Overlay::Login), _) => &[
-            ("enter", "log in"),
-            ("P", "other profile"),
-            ("esc", "close"),
-        ],
-        (Some(Overlay::Help), _) => &[("any key", "close")],
+    let mut hints: Vec<(String, String)> = Vec::new();
+    let mut add = |key: &str, action: &str| hints.push((key.to_owned(), action.to_owned()));
+    match (&app.overlay, app.view()) {
+        (Some(Overlay::Profiles(picker) | Overlay::Regions(picker)), _) if picker.filtering => {
+            add("type", "filter");
+            add("↑↓", "move");
+            add("enter", "choose");
+            add("esc", "clear");
+        }
+        (Some(Overlay::Profiles(_)), _) => {
+            add("j/k", "move");
+            add("/", "filter");
+            add("enter", "choose");
+            add("l", "log in");
+            add("esc", "close");
+        }
+        (Some(Overlay::Regions(_)), _) => {
+            add("j/k", "move");
+            add("/", "filter");
+            add("enter", "choose");
+            add("esc", "close");
+        }
+        (Some(Overlay::Login), _) => {
+            add("enter", "log in");
+            add("P", "other profile");
+            add("esc", "close");
+        }
+        (Some(Overlay::Help), _) => add("any key", "close"),
+        (Some(Overlay::Command(_)), _) => {
+            add("enter", "open");
+            add("tab", "complete");
+            add("↑↓", "choose");
+            add("esc", "close");
+        }
+        (Some(Overlay::Actions(_)), _) => {
+            add("enter", "run");
+            add("j/k", "choose");
+            add("esc", "close");
+        }
+        (Some(Overlay::Form(_)), _) => {
+            add("tab", "next field");
+            add("enter", "next / run");
+            add("esc", "cancel");
+        }
         (Some(Overlay::Confirm(confirm)), _) => match confirm.confirmation {
-            Confirmation::YesNo => &[("y", "confirm"), ("n/esc", "cancel")],
-            Confirmation::TypeName(_) => &[
-                ("type", "the name"),
-                ("enter", "confirm"),
-                ("esc", "cancel"),
-            ],
+            Confirmation::YesNo => {
+                add("y", "confirm");
+                add("n/esc", "cancel");
+            }
+            Confirmation::TypeName(_) => {
+                add("type", "the name");
+                add("enter", "confirm");
+                add("esc", "cancel");
+            }
         },
-        (None, View::Logs(_)) => &[
-            ("j/k", "scroll"),
-            ("G", "follow"),
-            ("w", "wrap"),
-            ("s", "shell"),
-            ("esc", "back"),
-        ],
-        (None, View::Deploy(_)) => &[("j/k", "choose"), ("enter", "redeploy"), ("esc", "back")],
-        (None, View::Dashboard) if app.shows_dashboard() => &[
-            ("tab", "focus"),
-            ("j/k", "select"),
-            ("enter", "logs"),
-            ("s", "shell"),
-            ("d", "deploy"),
-            ("r", "refresh"),
-            ("P", "profile"),
-            ("?", "help"),
-            ("q", "quit"),
-        ],
-        (None, View::Dashboard) => &[
-            ("P", "profile"),
-            ("R", "region"),
-            ("r", "refresh"),
-            ("l", "log in"),
-            ("?", "help"),
-            ("q", "quit"),
-        ],
-    };
+        (None, View::Services(_)) => {
+            add("enter", "open");
+            add(":", "jump");
+            add("P", "profile");
+            add("R", "region");
+            add("?", "help");
+            add("q", "quit");
+        }
+        (None, View::List(list)) if list.filtering => {
+            add("type", "filter");
+            add("enter", "keep");
+            add("esc", "clear");
+        }
+        (None, View::List(list)) => {
+            if let Some(item) = list.selected_item() {
+                if item.open.is_some() {
+                    add("enter", "open");
+                }
+                add("d", "details");
+                add("a", "actions");
+                for spec in catalog::actions(list.kind, &list.scope, item) {
+                    if let Some(key) = spec.key
+                        && key != 'y'
+                    {
+                        add(&key.to_string(), spec.label);
+                    }
+                }
+            }
+            add("/", "filter");
+            add("o", "sort");
+            add("esc", "back");
+        }
+        (None, View::Details(_)) => {
+            add("j/k", "scroll");
+            add("J", "JSON");
+            add("a", "actions");
+            add("esc", "back");
+        }
+        (None, View::Logs(_)) => {
+            add("j/k", "scroll");
+            add("G", "follow");
+            add("w", "wrap");
+            add("esc", "back");
+        }
+    }
     let mut spans = vec![Span::raw(" ")];
     for (key, action) in hints {
-        spans.push(Span::styled(*key, Style::new().fg(theme.accent).bold()));
+        spans.push(Span::styled(key, Style::new().fg(theme.accent).bold()));
         spans.push(Span::styled(
-            format!(" {action}   "),
+            format!(" {action}  "),
             Style::new().fg(theme.muted),
         ));
     }
@@ -452,28 +503,23 @@ fn render_picker(app: &mut App, picker: &mut Picker, frame: &mut Frame, area: Re
 fn render_help(app: &mut App, frame: &mut Frame, area: Rect) {
     let theme = app.theme;
     let rows: &[(&str, &str)] = &[
-        ("Dashboard", ""),
-        ("tab", "move the focus between the tiles (or click one)"),
-        ("j/k ↑↓", "choose a container"),
-        ("enter", "logs of the container, or open the focused tile"),
-        ("s", "shell in the container, or on the server"),
-        ("d", "releases and redeploy"),
-        ("r", "check the credentials and read everything again"),
-        ("", ""),
-        ("Everywhere", ""),
-        (
-            "P / R",
-            "choose a profile / region (or click it in the header)",
-        ),
-        ("l", "log in (SSO profiles, runs aws sso login)"),
-        ("T", "next theme"),
-        ("esc", "back, close, cancel"),
-        ("q", "quit (Ctrl+C anywhere)"),
-        ("", ""),
+        ("Moving around", ""),
+        (":", "jump to a list: :ec2, :sg, :s3 … (tab completes)"),
+        ("enter", "open: the list below a resource, else its details"),
+        ("d", "details of the resource; J there shows AWS's JSON"),
+        ("esc", "back (or click a part of the path)"),
         ("Lists", ""),
-        ("j/k ↑↓", "move, mouse wheel too"),
-        ("/", "filter, Esc clears the filter"),
-        ("enter", "choose, or click an item twice"),
+        ("j/k ↑↓", "move, g/G to the top/bottom, mouse wheel too"),
+        ("/", "filter; esc clears it"),
+        ("o / O", "sort by the next column / the other way round"),
+        ("a", "all actions of the resource; some have their own key"),
+        ("y", "copy the ID"),
+        ("r", "read again"),
+        ("Anywhere", ""),
+        ("P / R", "profile / region (or click them in the header)"),
+        ("L", "log in (SSO profiles, runs aws sso login)"),
+        ("T", "next theme"),
+        ("q", "back; quits on the start page (Ctrl+C anywhere)"),
     ];
     let lines: Vec<Line> = rows
         .iter()
@@ -485,16 +531,13 @@ fn render_help(app: &mut App, frame: &mut Frame, area: Rect) {
                 ))
             } else {
                 Line::from(vec![
-                    Span::styled(
-                        format!("   {key:<10}"),
-                        Style::new().fg(theme.accent).bold(),
-                    ),
+                    Span::styled(format!("   {key:<9}"), Style::new().fg(theme.accent).bold()),
                     Span::styled(*action, Style::new().fg(theme.text)),
                 ])
             }
         })
         .collect();
-    let popup = centered(area, 70, lines.len() as u16 + 4);
+    let popup = centered(area, 72, lines.len() as u16 + 4);
     app.areas.overlay = popup;
     frame.render_widget(Clear, popup);
     frame.render_widget(
@@ -571,7 +614,7 @@ fn render_confirm(app: &mut App, confirm: &Confirm, frame: &mut Frame, area: Rec
         ])),
         Confirmation::TypeName(name) => {
             lines.push(Line::from(vec![
-                Span::styled("Protected profile. Type ", Style::new().fg(theme.muted)),
+                Span::styled("Type ", Style::new().fg(theme.muted)),
                 Span::styled(name.clone(), Style::new().fg(theme.danger).bold()),
                 Span::styled(" to confirm:", Style::new().fg(theme.muted)),
             ]));
@@ -600,6 +643,162 @@ fn render_confirm(app: &mut App, confirm: &Confirm, frame: &mut Frame, area: Rec
                         .fg(theme.text)
                         .bold(),
                 )
+                .padding(Padding::new(2, 2, 1, 0)),
+        ),
+        popup,
+    );
+}
+
+fn render_command(app: &mut App, command: &CommandLine, frame: &mut Frame, area: Rect) {
+    let theme = app.theme;
+    let suggestions = command.suggestions();
+    let shown = suggestions.len().min(10);
+    let width = 60u16.min(area.width);
+    let height = (shown as u16 + 3 + u16::from(shown > 0)).min(area.height);
+    let popup = Rect {
+        x: area.x + (area.width.saturating_sub(width)) / 2,
+        y: area.y + 2,
+        width,
+        height,
+    }
+    .intersection(area);
+    app.areas.overlay = popup;
+    frame.render_widget(Clear, popup);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(theme.accent));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+    let mut lines = vec![Line::from(vec![
+        Span::styled(" : ", Style::new().fg(theme.accent).bold()),
+        Span::styled(command.input.clone(), Style::new().fg(theme.text)),
+        Span::styled("▏", Style::new().fg(theme.accent)),
+    ])];
+    if shown > 0 {
+        lines.push(Line::default());
+    }
+    for (index, info) in suggestions.iter().take(shown).enumerate() {
+        let selected = index == command.selected;
+        let style = if selected {
+            theme.selection
+        } else {
+            Style::new()
+        };
+        lines.push(
+            Line::from(vec![
+                Span::styled(
+                    if selected { " › " } else { "   " },
+                    Style::new().fg(theme.accent),
+                ),
+                Span::styled(
+                    format!("{:<22}", format!("{} {}", info.service, info.title)),
+                    Style::new().fg(theme.text),
+                ),
+                Span::styled(info.aliases.join(", "), Style::new().fg(theme.muted)),
+            ])
+            .style(style),
+        );
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn render_menu(app: &mut App, menu: &ActionMenu, frame: &mut Frame, area: Rect) {
+    let theme = app.theme;
+    let popup = centered(area, 52, menu.specs.len() as u16 + 4);
+    app.areas.overlay = popup;
+    frame.render_widget(Clear, popup);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(theme.accent))
+        .title(
+            Line::from(format!(" Actions · {} ", menu.item.name))
+                .fg(theme.text)
+                .bold(),
+        )
+        .padding(Padding::vertical(1));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+    let items: Vec<ListItem> = menu
+        .specs
+        .iter()
+        .map(|spec| {
+            let color = match spec.risk {
+                Some(awsdeck_core::guard::Risk::Destructive) => theme.danger,
+                Some(awsdeck_core::guard::Risk::Change) => theme.warning,
+                None => theme.text,
+            };
+            ListItem::new(Line::from(vec![
+                Span::styled(
+                    format!(" {} ", spec.key.unwrap_or(' ')),
+                    Style::new().fg(theme.accent).bold(),
+                ),
+                Span::styled(format!(" {}", spec.label), Style::new().fg(color)),
+            ]))
+        })
+        .collect();
+    let mut state = ratatui::widgets::ListState::default().with_selected(Some(menu.selected));
+    app.areas.list = inner;
+    frame.render_stateful_widget(
+        List::new(items).highlight_style(theme.selection.add_modifier(Modifier::BOLD)),
+        inner,
+        &mut state,
+    );
+}
+
+fn render_form(app: &mut App, form: &Form, frame: &mut Frame, area: Rect) {
+    let theme = app.theme;
+    let pending = &form.pending;
+    let width = 72u16;
+    // border, padding, the marker and the cursor
+    let room = usize::from(width) - 9;
+    let mut lines = Vec::new();
+    for (index, (field, value)) in pending.spec.fields.iter().zip(&pending.inputs).enumerate() {
+        let focused = index == form.focus;
+        // a long value shows its end, where the typing happens
+        let count = value.chars().count();
+        let value = if count > room {
+            format!(
+                "…{}",
+                value.chars().skip(count - room + 1).collect::<String>()
+            )
+        } else {
+            value.clone()
+        };
+        lines.push(Line::from(Span::styled(
+            field.label,
+            Style::new()
+                .fg(if focused { theme.accent } else { theme.muted })
+                .bold(),
+        )));
+        lines.push(Line::from(vec![
+            Span::styled(
+                if focused { "› " } else { "  " },
+                Style::new().fg(theme.accent),
+            ),
+            Span::styled(value, Style::new().fg(theme.text)),
+            Span::styled(
+                if focused { "▏" } else { "" },
+                Style::new().fg(theme.accent),
+            ),
+        ]));
+        if !field.hint.is_empty() {
+            lines.push(Line::from(Span::styled(
+                format!("  {}", field.hint),
+                Style::new().fg(theme.muted),
+            )));
+        }
+        lines.push(Line::default());
+    }
+    let popup = centered(area, width, lines.len() as u16 + 3);
+    app.areas.overlay = popup;
+    frame.render_widget(Clear, popup);
+    let title = format!(" {} · {} ", pending.spec.label, pending.item.name);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(Style::new().fg(theme.accent))
+                .title(Line::from(title).fg(theme.text).bold())
                 .padding(Padding::new(2, 2, 1, 0)),
         ),
         popup,

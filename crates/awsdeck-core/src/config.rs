@@ -105,18 +105,18 @@ mod tests {
             r#"
             theme = "nord"
             read_only = true
-            protected_profiles = ["fliesen", "*prod*"]
-            default_profile = "fliesen"
+            protected_profiles = ["shop", "*prod*"]
+            default_profile = "shop"
             default_region = "eu-central-1"
             "#,
         )
         .unwrap();
         assert_eq!(config.theme.as_deref(), Some("nord"));
         assert!(config.read_only);
-        assert!(config.is_protected("fliesen"));
+        assert!(config.is_protected("shop"));
         assert!(config.is_protected("acme-prod"));
         assert!(!config.is_protected("sandbox"));
-        assert_eq!(config.default_profile.as_deref(), Some("fliesen"));
+        assert_eq!(config.default_profile.as_deref(), Some("shop"));
         assert_eq!(config.default_region.as_deref(), Some("eu-central-1"));
     }
 

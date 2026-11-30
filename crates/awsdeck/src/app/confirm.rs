@@ -3,11 +3,7 @@
 use awsdeck_core::guard::Confirmation;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-/// What happens once the user confirms.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Pending {
-    Deploy { release: String },
-}
+use super::Pending;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -24,7 +20,7 @@ pub struct Confirm {
     pub confirmation: Confirmation,
     /// What the user typed so far, for [`Confirmation::TypeName`].
     pub input: String,
-    pub action: Pending,
+    pub pending: Pending,
 }
 
 impl Confirm {
@@ -32,14 +28,14 @@ impl Confirm {
         title: &str,
         lines: Vec<String>,
         confirmation: Confirmation,
-        action: Pending,
+        pending: Pending,
     ) -> Self {
         Self {
             title: title.to_owned(),
             lines,
             confirmation,
             input: String::new(),
-            action,
+            pending,
         }
     }
 
@@ -79,6 +75,8 @@ impl Confirm {
 
 #[cfg(test)]
 mod tests {
+    use awsdeck_core::resource::{Action, ActionSpec, Effect, Item, Kind, Scope};
+
     use super::*;
 
     fn press(confirm: &mut Confirm, code: KeyCode) -> Outcome {
@@ -86,14 +84,15 @@ mod tests {
     }
 
     fn confirm(confirmation: Confirmation) -> Confirm {
-        Confirm::new(
-            "Redeploy",
-            vec![],
-            confirmation,
-            Pending::Deploy {
-                release: "abc".into(),
-            },
-        )
+        let pending = Pending {
+            kind: Kind::Ec2Instances,
+            scope: Scope::Region,
+            item: Item::new("i-1", "abc", vec![]),
+            spec: ActionSpec::new(Action::Stop, "stop", Effect::Api),
+            inputs: vec![],
+            view: 1,
+        };
+        Confirm::new("Stop", vec![], confirmation, pending)
     }
 
     #[test]

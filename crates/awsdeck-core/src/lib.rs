@@ -4,13 +4,14 @@
 
 pub mod audit;
 pub mod backend;
+pub mod catalog;
 pub mod config;
+pub mod errors;
 pub mod guard;
-pub mod health;
 pub mod host;
 pub mod model;
 pub mod paths;
 pub mod profiles;
-pub mod project;
 pub mod regions;
-pub mod warnings;
+pub mod resource;
+pub mod services;

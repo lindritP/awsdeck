@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services › EC2 Instances › shop-web-1 › Security Groups › shop-web › Rules                                             "
+"╭ shop-web › Rules 4 ──────────────────────────────────────────────────────────────────────────────────────────────────╮"
+"│ DIRECTION   PROTOCOL   PORTS         SOURCE / DESTINATION         DESCRIPTION                 ID                     │"
+"│ inbound     tcp        80            0.0.0.0/0                    HTTP                        sgr-0web000000000      │"
+"│ inbound     tcp        443           0.0.0.0/0                    HTTPS                       sgr-0web000000001      │"
+"│ inbound     udp        443           0.0.0.0/0                    HTTP/3                      sgr-0web000000002      │"
+"│ outbound    all        all           0.0.0.0/0                                                sgr-0web000000003      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" d details  a actions  / filter  o sort  esc back                                                                       "

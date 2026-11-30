@@ -84,10 +84,62 @@ impl Tui {
         Ok(status)
     }
 
+    /// Puts `text` into the clipboard: with the system's tool if there is one, else with the terminal (OSC 52), which
+    /// also works over SSH in most terminals.
+    pub fn copy(&mut self, text: &str) -> io::Result<()> {
+        let tools: &[(&str, &[&str])] = &[
+            ("pbcopy", &[]),
+            ("wl-copy", &[]),
+            ("xclip", &["-selection", "clipboard"]),
+            ("xsel", &["--clipboard", "--input"]),
+        ];
+        for (program, args) in tools {
+            let Ok(mut child) = std::process::Command::new(program)
+                .args(*args)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            else {
+                continue;
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                std::io::Write::write_all(&mut stdin, text.as_bytes())?;
+            }
+            if child.wait()?.success() {
+                return Ok(());
+            }
+        }
+        let mut out = stdout();
+        std::io::Write::write_all(
+            &mut out,
+            format!("\x1b]52;c;{}\x07", base64(text.as_bytes())).as_bytes(),
+        )?;
+        std::io::Write::flush(&mut out)
+    }
+
     pub fn stop(self) -> io::Result<()> {
         execute!(stdout(), DisableMouseCapture)?;
         ratatui::try_restore()
     }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for (index, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if index <= chunk.len() {
+                encoded.push(ALPHABET[(n >> shift & 63) as usize] as char);
+            } else {
+                encoded.push('=');
+            }
+        }
+    }
+    encoded
 }
 
 /// Reads terminal events on a thread and sends them to the event loop. Can pause, so that a program running in the
@@ -144,5 +196,19 @@ impl Input {
         // reset the acknowledgement first: the next pause has to wait for a new one
         self.paused.store(false, Ordering::SeqCst);
         self.pause_requested.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base64;
+
+    #[test]
+    fn base64_with_padding() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"https://a/b?x=1"), "aHR0cHM6Ly9hL2I/eD0x");
     }
 }

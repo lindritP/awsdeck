@@ -1,42 +1,45 @@
 //! The state of the app and how it changes: `update` takes a message (a key, a mouse click, a result from AWS) and
 //! returns the effects for the runtime to carry out. Nothing in here waits for AWS or draws.
+//!
+//! The screen is a stack of views: the list of services at the bottom, then lists, details or logs on top. Esc goes
+//! back down.
 
+mod actions;
+mod command;
 mod confirm;
-mod dashboard;
-mod deploy;
 mod logs;
+mod views;
 
 use awsdeck_core::{
     audit,
     backend::{BackendError, Identity},
     config::Config,
-    host,
-    model::{
-        BackupJob, CommandRun, Deployment, Health, Host, LogLine, Release, Server, StoredObject,
-        Target,
-    },
+    model::{LogLine, Outcome, Target},
     profiles::Profile,
-    project::{Deploy, InstanceSelector, Project},
     regions,
+    resource::{Details, Item, Kind, Page, Scope},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use jiff::{Timestamp, tz::TimeZone};
 use ratatui::layout::{Position, Rect};
 
 pub use self::{
-    confirm::{Confirm, Pending},
-    dashboard::{Dashboard, Section, Tile},
-    deploy::{DeployRun, DeployView},
+    actions::{ActionMenu, Form, Pending},
+    command::CommandLine,
+    confirm::Confirm,
     logs::LogsView,
+    views::{DetailsView, ListView, ServicesView, View},
 };
 use crate::{
-    picker::{Outcome, Picker, PickerItem},
+    picker::{Outcome as PickerOutcome, Picker, PickerItem},
     theme::{self, Theme},
 };
 
 const FALLBACK_REGION: &str = "us-east-1";
 /// How long a notice stays in the footer, in ticks of the runtime.
 const NOTICE_TICKS: u16 = 50;
+/// Ticks of the runtime per second.
+pub const TICKS_PER_SECOND: u64 = 10;
 
 #[derive(Debug)]
 pub enum Msg {
@@ -55,79 +58,60 @@ pub enum Msg {
     },
     Fetched {
         generation: u64,
-        response: Response,
+        view: u64,
+        response: Box<Response>,
     },
-    ShellFinished {
+    /// A shell or another program that had the terminal has ended.
+    Finished {
         result: Result<(), String>,
     },
-    ActionLogFailed(String),
+    /// Something the runtime could not do, e.g. write the action log.
+    Failed(String),
 }
 
-/// What the dashboard asks of the backend.
+/// What a view asks of the backend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    Server {
-        selector: InstanceSelector,
+    /// A page of a list; without a token the first one.
+    List {
+        kind: Kind,
+        scope: Scope,
+        token: Option<String>,
     },
-    Host {
-        instance_id: String,
-        compose_project: Option<String>,
+    Describe {
+        kind: Kind,
+        scope: Scope,
+        item: Item,
     },
-    Health {
-        url: String,
-        expect: Option<String>,
+    Raw {
+        kind: Kind,
+        scope: Scope,
+        item: Item,
     },
-    Releases {
-        deploy: Deploy,
-    },
-    Deployments {
-        deploy: Deploy,
-    },
-    S3Backup {
-        bucket: String,
-        prefix: String,
-    },
-    BackupJobs {
-        vault: String,
-    },
+    Act(Box<Pending>),
     Logs {
-        instance_id: String,
+        instance: String,
         container: String,
         since: Option<Timestamp>,
-    },
-    StartDeploy {
-        instance_id: String,
-        deploy: Deploy,
-        release: String,
-    },
-    CommandRun {
-        instance_id: String,
-        command_id: String,
     },
 }
 
 /// The backend's answer to a [`Request`].
 #[derive(Debug)]
 pub enum Response {
-    Server(Result<Server, BackendError>),
-    Host(Result<Host, BackendError>),
-    Health(Health),
-    Releases(Result<Vec<Release>, BackendError>),
-    Deployments(Result<Vec<Deployment>, BackendError>),
-    S3Backup(Result<Option<StoredObject>, BackendError>),
-    BackupJobs(Result<Vec<BackupJob>, BackendError>),
-    Logs {
-        container: String,
-        result: Result<Vec<LogLine>, BackendError>,
+    List {
+        kind: Kind,
+        /// Whether this page continues the list or replaces it.
+        continued: bool,
+        result: Result<Page, BackendError>,
     },
-    DeployStarted {
-        release: String,
-        result: Result<String, BackendError>,
+    Describe(Result<Details, BackendError>),
+    Raw(Result<String, BackendError>),
+    Act {
+        pending: Box<Pending>,
+        result: Result<Outcome, BackendError>,
     },
-    CommandRun {
-        command_id: String,
-        result: Result<CommandRun, BackendError>,
-    },
+    Logs(Result<Vec<LogLine>, BackendError>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,16 +127,20 @@ pub enum Effect {
     },
     Fetch {
         generation: u64,
+        /// The view that asked; its answer goes there.
+        view: u64,
         target: Target,
-        request: Request,
+        request: Box<Request>,
     },
-    /// A shell on the server, running `command` if given.
+    /// A shell on an instance, running `command` if given.
     Shell {
         target: Target,
-        instance_id: String,
+        instance: String,
         command: Option<String>,
     },
-    /// Write to the action log.
+    /// Into the clipboard.
+    Copy(String),
+    /// Into the action log.
     Record(audit::Entry),
 }
 
@@ -161,13 +149,14 @@ pub enum Effect {
 pub struct Options {
     pub profiles: Vec<Profile>,
     pub config: Config,
-    pub project: Option<Project>,
     pub profile_arg: Option<String>,
     pub region_arg: Option<String>,
     /// `AWS_PROFILE`
     pub env_profile: Option<String>,
     /// `AWS_REGION` or `AWS_DEFAULT_REGION`
     pub env_region: Option<String>,
+    /// A command to start with instead of the service list, e.g. `ec2`.
+    pub start: Option<String>,
     pub read_only: bool,
     pub demo: bool,
     pub theme: Option<Theme>,
@@ -199,14 +188,10 @@ pub enum Overlay {
     Help,
     /// Asks to log in after the check found an expired SSO session.
     Login,
+    Command(CommandLine),
+    Actions(ActionMenu),
+    Form(Form),
     Confirm(Confirm),
-}
-
-#[derive(Debug)]
-pub enum View {
-    Dashboard,
-    Logs(LogsView),
-    Deploy(DeployView),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,10 +213,14 @@ pub struct Areas {
     pub profile: Rect,
     pub region: Rect,
     pub overlay: Rect,
+    /// The list of an overlay (a picker, the action menu).
     pub list: Rect,
-    pub tiles: Vec<(Tile, Rect)>,
-    /// The rows of the container table or the release list.
+    /// The rows of the table in the view.
     pub rows: Rect,
+    /// The header cells of the table, by column.
+    pub columns: Vec<(usize, Rect)>,
+    /// The parts of the breadcrumbs, by depth in the stack.
+    pub crumbs: Vec<(usize, Rect)>,
 }
 
 #[derive(Debug)]
@@ -241,10 +230,9 @@ pub struct App {
     pub demo: bool,
     pub config: Config,
     pub profiles: Vec<Profile>,
-    pub project: Option<Project>,
     pub session: Option<Session>,
-    pub dashboard: Dashboard,
-    pub view: View,
+    /// Never empty: the service list is at the bottom.
+    pub views: Vec<View>,
     pub overlay: Option<Overlay>,
     pub notice: Option<Notice>,
     pub should_quit: bool,
@@ -255,18 +243,14 @@ pub struct App {
     region_arg: Option<String>,
     env_region: Option<String>,
     generation: u64,
+    next_view: u64,
 }
 
 impl App {
     pub fn new(options: Options) -> Self {
-        let project_profile = options
-            .project
-            .as_ref()
-            .and_then(|p| p.project.profile.clone());
         let profile = options
             .profile_arg
             .clone()
-            .or(project_profile)
             .or_else(|| options.config.default_profile.clone())
             .or_else(|| options.env_profile.clone())
             .or_else(|| {
@@ -280,10 +264,8 @@ impl App {
             demo: options.demo,
             config: options.config,
             profiles: options.profiles,
-            project: options.project,
             session: None,
-            dashboard: Dashboard::default(),
-            view: View::Dashboard,
+            views: Vec::new(),
             overlay: None,
             notice: None,
             should_quit: false,
@@ -294,14 +276,19 @@ impl App {
             region_arg: options.region_arg,
             env_region: options.env_region,
             generation: 0,
+            next_view: 0,
         };
+        app.reset_views();
+        if let Some(start) = &options.start
+            && let Err(error) = app.run_command(start)
+        {
+            app.notify(NoticeKind::Error, error);
+        }
         match profile {
             Some(profile) => {
-                let project_region = app.project.as_ref().and_then(|p| p.project.region.clone());
                 let region = app
                     .region_arg
                     .clone()
-                    .or(project_region)
                     .unwrap_or_else(|| app.region_for(&profile, None));
                 app.session = Some(Session {
                     profile,
@@ -350,10 +337,40 @@ impl App {
         })
     }
 
-    /// Whether the dashboard has something to show: with a project, once connected or once data arrived.
-    pub fn shows_dashboard(&self) -> bool {
-        self.project.is_some()
-            && (self.identity().is_some() || self.dashboard.server.value.is_some())
+    pub fn view(&self) -> &View {
+        self.views.last().expect("the service list is always there")
+    }
+
+    fn view_mut(&mut self) -> &mut View {
+        self.views
+            .last_mut()
+            .expect("the service list is always there")
+    }
+
+    fn view_by_id(&mut self, id: u64) -> Option<&mut View> {
+        self.views.iter_mut().find(|view| view.id() == id)
+    }
+
+    fn new_view_id(&mut self) -> u64 {
+        self.next_view += 1;
+        self.next_view
+    }
+
+    fn push(&mut self, view: View) -> Vec<Effect> {
+        self.views.push(view);
+        self.poll()
+    }
+
+    /// Back to the previous view; the service list stays.
+    fn pop(&mut self) {
+        if self.views.len() > 1 {
+            self.views.pop();
+        }
+    }
+
+    fn reset_views(&mut self) {
+        let id = self.new_view_id();
+        self.views = vec![View::Services(ServicesView::new(id))];
     }
 
     pub fn update(&mut self, msg: Msg) -> Vec<Effect> {
@@ -401,20 +418,18 @@ impl App {
             }
             Msg::Fetched {
                 generation,
+                view,
                 response,
-            } if generation == self.generation => self.on_response(response),
+            } if generation == self.generation => self.on_response(view, *response),
             Msg::Fetched { .. } => vec![],
-            Msg::ShellFinished { result } => {
+            Msg::Finished { result } => {
                 if let Err(error) = result {
                     self.notify(NoticeKind::Error, error);
                 }
                 vec![]
             }
-            Msg::ActionLogFailed(error) => {
-                self.notify(
-                    NoticeKind::Error,
-                    format!("Cannot write the action log: {error}"),
-                );
+            Msg::Failed(error) => {
+                self.notify(NoticeKind::Error, error);
                 vec![]
             }
         }
@@ -434,7 +449,6 @@ impl App {
         match result {
             Ok(identity) => {
                 session.status = Status::Connected(identity);
-                self.dashboard.reschedule();
                 return self.poll();
             }
             Err(BackendError::LoginRequired) => {
@@ -448,14 +462,14 @@ impl App {
         vec![]
     }
 
-    /// Keys that work everywhere; `None` if the key is not one of them.
+    /// Keys that work in every view; `None` if the key is not one of them.
     fn on_global_key(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
         match key.code {
             KeyCode::Char('?') => self.overlay = Some(Overlay::Help),
+            KeyCode::Char(':') => self.overlay = Some(Overlay::Command(CommandLine::default())),
             KeyCode::Char('P') => self.overlay = Some(Overlay::Profiles(self.profile_picker())),
             KeyCode::Char('R') => self.overlay = Some(Overlay::Regions(self.region_picker())),
-            KeyCode::Char('r') => return Some(self.check()),
-            KeyCode::Char('l') => {
+            KeyCode::Char('L') => {
                 let profile = self.session.as_ref()?.profile.clone();
                 return Some(self.login(profile));
             }
@@ -468,20 +482,12 @@ impl App {
         Some(vec![])
     }
 
-    fn on_view_key(&mut self, key: KeyEvent) -> Vec<Effect> {
-        match std::mem::replace(&mut self.view, View::Dashboard) {
-            View::Dashboard => self.on_dashboard_key(key),
-            View::Logs(logs) => self.on_logs_key(logs, key),
-            View::Deploy(deploy) => self.on_deploy_key(deploy, key),
-        }
-    }
-
     /// The overlay has been taken out of `self.overlay`; put it back unless the key closes it.
     fn on_overlay_key(&mut self, overlay: Overlay, key: KeyEvent) -> Vec<Effect> {
         match overlay {
             Overlay::Help => vec![],
             Overlay::Login => match key.code {
-                KeyCode::Enter | KeyCode::Char('l') => match self.session.as_ref() {
+                KeyCode::Enter | KeyCode::Char('l' | 'L') => match self.session.as_ref() {
                     Some(session) => self.login(session.profile.clone()),
                     None => vec![],
                 },
@@ -495,8 +501,11 @@ impl App {
                     vec![]
                 }
             },
+            Overlay::Command(command) => self.on_command_key(command, key),
+            Overlay::Actions(menu) => self.on_menu_key(menu, key),
+            Overlay::Form(form) => self.on_form_key(form, key),
             Overlay::Confirm(mut confirm) => match confirm.on_key(key) {
-                confirm::Outcome::Accepted => self.accept(confirm.action),
+                confirm::Outcome::Accepted => self.run(confirm.pending),
                 confirm::Outcome::Cancelled => vec![],
                 confirm::Outcome::Open => {
                     self.overlay = Some(Overlay::Confirm(confirm));
@@ -514,18 +523,12 @@ impl App {
         }
     }
 
-    fn accept(&mut self, action: Pending) -> Vec<Effect> {
-        match action {
-            Pending::Deploy { release } => self.redeploy(release),
-        }
-    }
-
-    fn on_picker_outcome(&mut self, overlay: Overlay, outcome: Outcome) -> Vec<Effect> {
+    fn on_picker_outcome(&mut self, overlay: Overlay, outcome: PickerOutcome) -> Vec<Effect> {
         match (overlay, outcome) {
-            (Overlay::Profiles(_), Outcome::Chosen(profile)) => self.switch_profile(profile),
-            (Overlay::Regions(_), Outcome::Chosen(region)) => self.switch_region(region),
-            (_, Outcome::Closed) => vec![],
-            (Overlay::Profiles(picker), Outcome::Unhandled('l')) => {
+            (Overlay::Profiles(_), PickerOutcome::Chosen(profile)) => self.switch_profile(profile),
+            (Overlay::Regions(_), PickerOutcome::Chosen(region)) => self.switch_region(region),
+            (_, PickerOutcome::Closed) => vec![],
+            (Overlay::Profiles(picker), PickerOutcome::Unhandled('l')) => {
                 let profile = picker.selected().map(|item| item.value.clone());
                 self.overlay = Some(Overlay::Profiles(picker));
                 profile
@@ -551,6 +554,7 @@ impl App {
                 let outcome = self.on_picker_mouse(&mut picker, mouse);
                 self.on_picker_outcome(Overlay::Regions(picker), outcome)
             }
+            Some(Overlay::Actions(menu)) => self.on_menu_mouse(menu, mouse),
             Some(overlay) => {
                 if !(click && !self.areas.overlay.contains(position)) {
                     self.overlay = Some(overlay);
@@ -565,23 +569,24 @@ impl App {
                 self.overlay = Some(Overlay::Regions(self.region_picker()));
                 vec![]
             }
-            None => match std::mem::replace(&mut self.view, View::Dashboard) {
-                View::Dashboard => self.on_dashboard_mouse(mouse),
-                View::Logs(mut logs) => {
-                    match mouse.kind {
-                        MouseEventKind::ScrollUp => logs.scroll_by(3),
-                        MouseEventKind::ScrollDown => logs.scroll_by(-3),
-                        _ => {}
-                    }
-                    self.view = View::Logs(logs);
-                    vec![]
+            None => {
+                if click
+                    && let Some(depth) = self
+                        .areas
+                        .crumbs
+                        .iter()
+                        .find(|(_, area)| area.contains(position))
+                        .map(|(depth, _)| *depth)
+                {
+                    self.views.truncate(depth + 1);
+                    return self.poll();
                 }
-                View::Deploy(deploy) => self.on_deploy_mouse(deploy, mouse),
-            },
+                self.on_view_mouse(mouse)
+            }
         }
     }
 
-    fn on_picker_mouse(&self, picker: &mut Picker, mouse: MouseEvent) -> Outcome {
+    fn on_picker_mouse(&self, picker: &mut Picker, mouse: MouseEvent) -> PickerOutcome {
         let position = Position::new(mouse.column, mouse.row);
         match mouse.kind {
             MouseEventKind::ScrollUp => picker.move_by(-1),
@@ -590,11 +595,11 @@ impl App {
                 return picker.click(usize::from(position.y - self.areas.list.y));
             }
             MouseEventKind::Down(MouseButton::Left) if !self.areas.overlay.contains(position) => {
-                return Outcome::Closed;
+                return PickerOutcome::Closed;
             }
             _ => {}
         }
-        Outcome::None
+        PickerOutcome::None
     }
 
     fn switch_profile(&mut self, profile: String) -> Vec<Effect> {
@@ -605,7 +610,7 @@ impl App {
             region,
             status: Status::Checking,
         });
-        self.reset_dashboard();
+        self.reset_lists();
         self.check()
     }
 
@@ -613,21 +618,26 @@ impl App {
         match &mut self.session {
             Some(session) => {
                 session.region = region;
-                self.reset_dashboard();
+                self.reset_lists();
                 self.check()
             }
             None => vec![],
         }
     }
 
-    /// Another account or region: nothing of the old dashboard is true any more.
-    fn reset_dashboard(&mut self) {
-        let focus = self.dashboard.focus;
-        self.dashboard = Dashboard {
-            focus,
-            ..Dashboard::default()
-        };
-        self.view = View::Dashboard;
+    /// Another account or region: the open lists show something else now. Keeps the last list of the whole region on
+    /// the path (e.g. the instances, not the security groups of one of them), emptied.
+    fn reset_lists(&mut self) {
+        let top = self.views.iter().rev().find_map(|view| match view {
+            View::List(list) if list.scope == Scope::Region => Some(list.kind),
+            _ => None,
+        });
+        self.reset_views();
+        if let Some(kind) = top {
+            let id = self.new_view_id();
+            self.views
+                .push(View::List(ListView::new(id, kind, Scope::Region, None)));
+        }
     }
 
     /// The profile's own region, else the configured one, else the one in use (or the environment's).
@@ -647,7 +657,9 @@ impl App {
         self.generation += 1;
         session.status = Status::Checking;
         // answers to the old generation are ignored, so nothing is loading any more
-        self.dashboard.reschedule();
+        for view in &mut self.views {
+            view.reschedule();
+        }
         vec![Effect::CheckIdentity {
             generation: self.generation,
             profile: session.profile.clone(),
@@ -677,48 +689,6 @@ impl App {
             }
             Err(error) => Err(error.to_string()),
         }
-    }
-
-    /// A shell on the server, or in `container` on it.
-    fn open_shell(&mut self, container: Option<&str>) -> Vec<Effect> {
-        if self.read_only {
-            self.notify(
-                NoticeKind::Error,
-                "Read-only mode: no shell on the server".into(),
-            );
-            return vec![];
-        }
-        let (Some(target), Some(server)) = (
-            self.connected_target(),
-            self.dashboard.server.value.as_ref(),
-        ) else {
-            self.notify(NoticeKind::Error, "The server is not known yet".into());
-            return vec![];
-        };
-        let instance_id = server.instance_id.clone();
-        let run_as = self
-            .project
-            .as_ref()
-            .and_then(|p| p.server.as_ref()?.run_as.clone());
-        let command = match (container, run_as) {
-            (Some(name), _) if host::is_safe_name(name) => {
-                Some(format!("sudo docker exec -it {name} sh"))
-            }
-            (Some(name), _) => {
-                self.notify(
-                    NoticeKind::Error,
-                    format!("Unexpected container name {name:?}"),
-                );
-                return vec![];
-            }
-            (None, Some(user)) if host::is_safe_name(&user) => Some(format!("sudo -iu {user}")),
-            (None, _) => None,
-        };
-        vec![Effect::Shell {
-            target,
-            instance_id,
-            command,
-        }]
     }
 
     fn notify(&mut self, kind: NoticeKind, text: String) {

@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services                                                                                                               "
+"╭ Services ───────────────────╭──────────────────────────────────────────────────────────╮─────────────────────────────╮"
+"│ SERVICE    RESOURCES        │ : e▏                                                     │                             │"
+"│ EC2        Instances        │                                                          │                             │"
+"│ EC2        Volumes          │ › EC2 Instances         ec2, instances, instance, i      │                             │"
+"│ EC2        Elastic IPs      │   EC2 Volumes           volumes, volume, ebs, vol        │                             │"
+"│ EC2        Security Groups  │   EC2 Elastic IPs       eip, eips, addresses, elastic-ips│                             │"
+"│ S3         Buckets          │   EC2 Security Groups   sg, sgs, security-groups, securit│                             │"
+"│                             │   S3 Buckets            s3, buckets, bucket              │                             │"
+"│                             ╰──────────────────────────────────────────────────────────╯                             │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" Type : to jump to a list from anywhere, e.g. :ec2 or :s3. More services come with the next versions.                   "
+"                                                                                                                        "
+" enter open  tab complete  ↑↓ choose  esc close                                                                         "

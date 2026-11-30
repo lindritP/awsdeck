@@ -9,12 +9,9 @@ use jiff::Timestamp;
 
 pub use self::{aws::AwsBackend, demo::DemoBackend};
 use crate::{
-    model::{
-        BackupJob, CommandRun, Deployment, Health, Host, LogLine, Release, Server, StoredObject,
-        Target,
-    },
+    model::{LogLine, Outcome, Target},
     profiles::Profile,
-    project::{Deploy, InstanceSelector},
+    resource::{Action, Details, Item, Kind, Page, Scope},
 };
 
 /// Who the credentials of a profile belong to.
@@ -34,7 +31,7 @@ pub enum BackendError {
     Other(String),
 }
 
-/// A program that needs the terminal, e.g. `aws sso login` or a shell on the server.
+/// A program that needs the terminal, e.g. `aws sso login` or a shell on an instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Handover {
     /// Run this program with the terminal handed over to it.
@@ -56,51 +53,43 @@ pub trait Backend: Send + Sync {
     /// Called after a login, so the next request picks up the new credentials.
     fn forget_credentials(&self, profile: &str);
 
-    async fn server(
+    /// One page of a list; `token` continues where the previous page ended.
+    async fn list(
         &self,
         target: &Target,
-        selector: &InstanceSelector,
-    ) -> Result<Server, BackendError>;
+        kind: Kind,
+        scope: &Scope,
+        token: Option<String>,
+    ) -> Result<Page, BackendError>;
 
-    /// Runs the status script on the server.
-    async fn host(
+    async fn describe(
         &self,
         target: &Target,
-        instance_id: &str,
-        compose_project: Option<&str>,
-    ) -> Result<Host, BackendError>;
+        kind: Kind,
+        scope: &Scope,
+        item: &Item,
+    ) -> Result<Details, BackendError>;
 
-    /// The releases in ECR, newest first.
-    async fn releases(
+    /// The resource as AWS describes it, as JSON.
+    async fn raw(
         &self,
         target: &Target,
-        deploy: &Deploy,
-    ) -> Result<Vec<Release>, BackendError>;
+        kind: Kind,
+        scope: &Scope,
+        item: &Item,
+    ) -> Result<String, BackendError>;
 
-    /// The recent runs of the deploy document, newest first.
-    async fn deployments(
+    async fn act(
         &self,
         target: &Target,
-        deploy: &Deploy,
-    ) -> Result<Vec<Deployment>, BackendError>;
+        kind: Kind,
+        scope: &Scope,
+        item: &Item,
+        action: Action,
+        inputs: &[String],
+    ) -> Result<Outcome, BackendError>;
 
-    async fn newest_object(
-        &self,
-        target: &Target,
-        bucket: &str,
-        prefix: &str,
-    ) -> Result<Option<StoredObject>, BackendError>;
-
-    /// The jobs of the last days, newest first.
-    async fn backup_jobs(
-        &self,
-        target: &Target,
-        vault: &str,
-    ) -> Result<Vec<BackupJob>, BackendError>;
-
-    async fn health(&self, url: &str, expect: Option<&str>) -> Health;
-
-    /// The last lines of a container's log, or the lines after `since`.
+    /// The last lines of a container's log on an instance, or the lines after `since`.
     async fn logs(
         &self,
         target: &Target,
@@ -109,22 +98,6 @@ pub trait Backend: Send + Sync {
         since: Option<Timestamp>,
     ) -> Result<Vec<LogLine>, BackendError>;
 
-    /// Starts the deploy document; returns the SSM command ID.
-    async fn start_deploy(
-        &self,
-        target: &Target,
-        instance_id: &str,
-        deploy: &Deploy,
-        release: &str,
-    ) -> Result<String, BackendError>;
-
-    async fn command_run(
-        &self,
-        target: &Target,
-        command_id: &str,
-        instance_id: &str,
-    ) -> Result<CommandRun, BackendError>;
-
-    /// A shell on the server through Session Manager, running `command` if given.
+    /// A shell on an instance through Session Manager, running `command` if given.
     fn shell(&self, target: &Target, instance_id: &str, command: Option<&str>) -> Handover;
 }

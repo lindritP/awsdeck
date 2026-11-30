@@ -1,17 +1,14 @@
-//! The shell script that awsdeck runs on the server through SSM, and reading its output.
+//! Shell scripts that awsdeck runs on an instance through SSM, and reading their output.
 //!
 //! No double curly braces in the scripts: SSM would take them for parameters. That is why Docker prints `--format json`
 //! instead of a Go template.
 
 use serde::Deserialize;
 
-use crate::model::{Container, Host, LogLine, Usage};
+use crate::model::LogLine;
 
-pub const STATUS_SCRIPT: &str = r#"echo "uptime $(cut -d' ' -f1 /proc/uptime)"
-echo "load $(cut -d' ' -f1-3 /proc/loadavg)"
-free -b | awk '/^Mem:/ {print "mem", $2, $3, $7}'
-df -B1 --output=size,used,avail / | awk 'NR==2 {print "disk", $1, $2, $3}'
-if command -v dnf >/dev/null 2>&1; then echo "reboot $(dnf needs-restarting -r 2>&1 | grep -i -m1 reboot)"; fi
+/// The containers with their resource use.
+pub const CONTAINERS_SCRIPT: &str = r#"if ! command -v docker >/dev/null 2>&1; then echo "--- no docker"; exit 0; fi
 echo "--- ps"
 docker ps -a --no-trunc --format json
 echo "--- stats"
@@ -20,6 +17,31 @@ docker stats --no-stream --no-trunc --format json
 
 /// SSM returns at most 24,000 characters of output. Logs are cut at the start, so the newest lines stay.
 const LOG_BYTES: u32 = 20_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Container {
+    pub name: String,
+    /// Compose service name, e.g. `backend`.
+    pub service: Option<String>,
+    pub project: Option<String>,
+    pub image: String,
+    /// `running`, `exited`, `restarting`, …
+    pub state: String,
+    /// What `docker ps` shows, e.g. `Up 2 days (healthy)`.
+    pub status: String,
+    /// `healthy`, `unhealthy` or `starting`, if the container has a health check.
+    pub health: Option<String>,
+    pub cpu: Option<String>,
+    pub memory: Option<String>,
+    /// The line of `docker ps`.
+    pub raw: String,
+}
+
+impl Container {
+    pub fn is_ok(&self) -> bool {
+        self.state == "running" && self.health.as_deref() != Some("unhealthy")
+    }
+}
 
 /// Whether `name` (of a container or user) can go into a shell command as it is.
 pub fn is_safe_name(name: &str) -> bool {
@@ -76,20 +98,23 @@ struct StatsLine {
     mem_usage: String,
 }
 
-/// Reads the output of [`STATUS_SCRIPT`]. Lines it does not understand are skipped.
-pub fn parse_status(output: &str, compose_project: Option<&str>) -> Host {
-    let mut host = Host::default();
-    let mut section = "";
+/// Reads the output of [`CONTAINERS_SCRIPT`]; `Err` if the instance has no Docker.
+pub fn parse_containers(output: &str) -> Result<Vec<Container>, String> {
+    let mut containers = Vec::new();
     let mut stats = Vec::new();
+    let mut section = "";
     for line in output.lines() {
         if let Some(name) = line.strip_prefix("--- ") {
+            if name == "no docker" {
+                return Err("Docker is not installed on this instance".into());
+            }
             section = name;
             continue;
         }
         match section {
             "ps" => {
                 if let Ok(ps) = serde_json::from_str::<PsLine>(line) {
-                    host.containers.push(container(ps));
+                    containers.push(container(ps, line));
                 }
             }
             "stats" => {
@@ -97,66 +122,20 @@ pub fn parse_status(output: &str, compose_project: Option<&str>) -> Host {
                     stats.push(line);
                 }
             }
-            _ => read_system_line(&mut host, line),
+            _ => {}
         }
     }
-    if let Some(project) = compose_project {
-        host.containers
-            .retain(|c| c.project.as_deref() == Some(project));
-    }
-    for container in &mut host.containers {
+    for container in &mut containers {
         if let Some(stat) = stats.iter().find(|s| s.name == container.name) {
             container.cpu = Some(stat.cpu_perc.clone());
             container.memory = stat.mem_usage.split(" / ").next().map(ToOwned::to_owned);
         }
     }
-    host.containers.sort_by(|a, b| a.label().cmp(b.label()));
-    host
+    containers.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(containers)
 }
 
-fn read_system_line(host: &mut Host, line: &str) {
-    let Some((key, rest)) = line.split_once(' ') else {
-        return;
-    };
-    let numbers: Vec<u64> = rest
-        .split_whitespace()
-        .filter_map(|n| n.parse().ok())
-        .collect();
-    match (key, numbers.as_slice()) {
-        ("uptime", _) => {
-            host.uptime_secs = rest.split('.').next().and_then(|s| s.trim().parse().ok());
-        }
-        ("load", _) => host.load = Some(rest.trim().to_owned()),
-        ("mem", &[total, used, available]) => {
-            host.memory = Some(Usage {
-                total,
-                used,
-                available,
-            })
-        }
-        ("disk", &[total, used, available]) => {
-            host.disk = Some(Usage {
-                total,
-                used,
-                available,
-            })
-        }
-        ("reboot", _) => {
-            let text = rest.to_lowercase();
-            host.reboot_required =
-                if text.contains("not be necessary") || text.contains("not necessary") {
-                    Some(false)
-                } else if text.contains("required") {
-                    Some(true)
-                } else {
-                    None
-                };
-        }
-        _ => {}
-    }
-}
-
-fn container(ps: PsLine) -> Container {
+fn container(ps: PsLine, raw: &str) -> Container {
     let label = |key: &str| {
         ps.labels
             .split(',')
@@ -177,6 +156,7 @@ fn container(ps: PsLine) -> Container {
         health,
         cpu: None,
         memory: None,
+        raw: raw.to_owned(),
     }
 }
 
@@ -184,67 +164,37 @@ fn container(ps: PsLine) -> Container {
 mod tests {
     use super::*;
 
-    const OUTPUT: &str = r#"uptime 1123456.78
-load 0.08 0.12 0.10
-mem 1983512576 812000000 1050000000
-disk 32196526080 12884901888 19311624192
-reboot Reboot is required to fully utilize these updates.
---- ps
-{"Command":"\"caddy run\"","Image":"caddy:2.11.7-alpine","Labels":"com.docker.compose.project=fliesen-office,com.docker.compose.service=caddy","Names":"fliesen-office-caddy-1","State":"running","Status":"Up 3 days"}
-{"Image":"111122223333.dkr.ecr.eu-central-1.amazonaws.com/invoice-backend:06a9078b","Labels":"com.docker.compose.service=backend,com.docker.compose.project=fliesen-office","Names":"fliesen-office-backend-1","State":"running","Status":"Up 3 days (healthy)"}
-{"Image":"postgres:18.6","Labels":"com.docker.compose.project=fliesen-office,com.docker.compose.service=postgres","Names":"fliesen-office-postgres-1","State":"running","Status":"Up 3 days (unhealthy)"}
-{"Image":"other:1","Labels":"com.docker.compose.project=else,com.docker.compose.service=x","Names":"else-x-1","State":"exited","Status":"Exited (0) 2 weeks ago"}
+    const OUTPUT: &str = r#"--- ps
+{"Image":"caddy:2.11.7-alpine","Labels":"com.docker.compose.project=shop,com.docker.compose.service=caddy","Names":"shop-caddy-1","State":"running","Status":"Up 3 days"}
+{"Image":"registry/api:06a9078b","Labels":"com.docker.compose.service=api,com.docker.compose.project=shop","Names":"shop-api-1","State":"running","Status":"Up 3 days (healthy)"}
+{"Image":"postgres:18.6","Labels":"","Names":"db","State":"running","Status":"Up 3 days (unhealthy)"}
 not json
 --- stats
-{"CPUPerc":"0.52%","MemUsage":"310.5MiB / 1GiB","Name":"fliesen-office-backend-1"}
+{"CPUPerc":"0.52%","MemUsage":"310.5MiB / 1GiB","Name":"shop-api-1"}
 "#;
 
     #[test]
-    fn reads_the_system() {
-        let host = parse_status(OUTPUT, None);
-        assert_eq!(host.uptime_secs, Some(1_123_456));
-        assert_eq!(host.load.as_deref(), Some("0.08 0.12 0.10"));
-        assert_eq!(host.memory.unwrap().used, 812_000_000);
-        assert_eq!(host.disk.unwrap().percent_used(), 40);
-        assert_eq!(host.reboot_required, Some(true));
-    }
-
-    #[test]
     fn reads_the_containers() {
-        let host = parse_status(OUTPUT, Some("fliesen-office"));
-        let names: Vec<&str> = host.containers.iter().map(Container::label).collect();
-        assert_eq!(names, ["backend", "caddy", "postgres"]);
-
-        let backend = &host.containers[0];
-        assert_eq!(backend.health.as_deref(), Some("healthy"));
-        assert_eq!(backend.image_tag(), Some("06a9078b"));
-        assert_eq!(backend.cpu.as_deref(), Some("0.52%"));
-        assert_eq!(backend.memory.as_deref(), Some("310.5MiB"));
-        assert!(backend.is_ok());
-
-        assert_eq!(host.containers[1].health, None);
-        assert!(!host.containers[2].is_ok());
+        let containers = parse_containers(OUTPUT).unwrap();
+        let names: Vec<&str> = containers.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["db", "shop-api-1", "shop-caddy-1"]);
+        let api = &containers[1];
+        assert_eq!(api.service.as_deref(), Some("api"));
+        assert_eq!(api.health.as_deref(), Some("healthy"));
+        assert_eq!(api.cpu.as_deref(), Some("0.52%"));
+        assert_eq!(api.memory.as_deref(), Some("310.5MiB"));
+        assert!(api.raw.starts_with('{'));
+        assert!(!containers[0].is_ok());
     }
 
     #[test]
-    fn all_containers_without_a_project() {
-        assert_eq!(parse_status(OUTPUT, None).containers.len(), 4);
+    fn says_when_there_is_no_docker() {
+        assert!(parse_containers("--- no docker\n").is_err());
     }
 
     #[test]
-    fn reboot_not_needed_or_unknown() {
-        let host = parse_status(
-            "reboot No core libraries or services have been updated since boot-up.\n",
-            None,
-        );
-        assert_eq!(host.reboot_required, None);
-        let host = parse_status("reboot Reboot should not be necessary.\n", None);
-        assert_eq!(host.reboot_required, Some(false));
-    }
-
-    #[test]
-    fn status_script_has_no_ssm_parameters() {
-        assert!(!STATUS_SCRIPT.contains("{{"));
+    fn scripts_have_no_ssm_parameters() {
+        assert!(!CONTAINERS_SCRIPT.contains("{{"));
     }
 
     #[test]
@@ -259,6 +209,7 @@ not json
                 .contains("--since 1764511200.000000001")
         );
         assert!(logs_script("web; rm -rf /", None).is_err());
+        assert!(logs_script("-v", None).is_err());
         assert!(logs_script("web", Some("now; reboot")).is_err());
     }
 

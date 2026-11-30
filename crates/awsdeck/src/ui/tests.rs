@@ -1,8 +1,8 @@
 use awsdeck_core::{
-    backend::{BackendError, DemoBackend, Identity},
+    backend::{BackendError, Identity},
     config::Config,
-    model::{BackupJob, CommandRun, Deployment, Health, LogLine, StoredObject},
     profiles::{Profile, ProfileKind},
+    resource::{Details, Kind, Scope, Section},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
@@ -10,10 +10,10 @@ use ratatui::{Terminal, backend::TestBackend};
 use super::*;
 use crate::app::{
     Msg, Options, Response,
-    tests::{host, hours_ago, now, releases, server},
+    tests::{demo_page, now},
 };
 
-fn demo_profiles() -> Vec<Profile> {
+fn profiles() -> Vec<Profile> {
     let profile = |name: &str, kind, region: &str| Profile {
         name: name.into(),
         kind,
@@ -26,11 +26,10 @@ fn demo_profiles() -> Vec<Profile> {
     ]
 }
 
-fn app_with(project: bool) -> App {
+fn app() -> App {
     let mut app = App::new(Options {
-        profiles: demo_profiles(),
+        profiles: profiles(),
         profile_arg: Some("acme-prod".into()),
-        project: project.then(DemoBackend::project),
         config: Config {
             protected_profiles: vec!["*prod*".into()],
             ..Config::default()
@@ -43,77 +42,61 @@ fn app_with(project: bool) -> App {
     app
 }
 
-fn demo_app() -> App {
-    app_with(false)
+fn key(app: &mut App, code: KeyCode) -> Vec<crate::app::Effect> {
+    app.update(Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
 
-fn connect(app: &mut App) {
-    app.update(Msg::Identity {
+fn keys(app: &mut App, text: &str) {
+    for c in text.chars() {
+        key(app, KeyCode::Char(c));
+    }
+}
+
+/// Answers every list request, as the runtime would with the demo backend.
+fn answer(app: &mut App, effects: Vec<crate::app::Effect>) {
+    for effect in effects {
+        if let crate::app::Effect::Fetch {
+            generation,
+            view,
+            request,
+            ..
+        } = effect
+            && let crate::app::Request::List { kind, scope, .. } = *request
+        {
+            let next = app.update(Msg::Fetched {
+                generation,
+                view,
+                response: Box::new(Response::List {
+                    kind,
+                    continued: false,
+                    result: Ok(demo_page(kind, &scope)),
+                }),
+            });
+            answer(app, next);
+        }
+    }
+}
+
+/// Connected, the start page loaded.
+fn connected() -> App {
+    let mut app = app();
+    let effects = app.update(Msg::Identity {
         generation: 1,
         result: Ok(Identity {
             account: "111122223333".into(),
             arn: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Admin_0f1e/demo".into(),
         }),
     });
-}
-
-fn fetched(app: &mut App, response: Response) {
-    app.update(Msg::Fetched {
-        generation: 1,
-        response,
-    });
-}
-
-/// The demo project with everything loaded.
-fn dashboard() -> App {
-    let mut app = app_with(true);
-    connect(&mut app);
-    fetched(&mut app, Response::Server(Ok(server())));
-    fetched(&mut app, Response::Host(Ok(host())));
-    fetched(
-        &mut app,
-        Response::Health(Health {
-            status: Some(200),
-            elapsed_ms: 87,
-            body_ok: Some(true),
-            certificate_expires: Some(hours_ago(-24 * 52)),
-            addresses: vec!["203.0.113.10".parse().unwrap()],
-            error: None,
-        }),
-    );
-    fetched(&mut app, Response::Releases(Ok(releases())));
-    fetched(
-        &mut app,
-        Response::Deployments(Ok(vec![Deployment {
-            command_id: "c-1".into(),
-            requested_at: hours_ago(49),
-            status: "Success".into(),
-            release: Some("4f2a9c1e".into()),
-            comment: Some("pipeline 4711".into()),
-        }])),
-    );
-    fetched(
-        &mut app,
-        Response::S3Backup(Ok(Some(StoredObject {
-            key: "backups/db/daily/shop-2026-11-30T013709Z.dump".into(),
-            last_modified: hours_ago(10),
-            size: 2_431_118,
-        }))),
-    );
-    fetched(
-        &mut app,
-        Response::BackupJobs(Ok(vec![BackupJob {
-            state: "COMPLETED".into(),
-            created_at: hours_ago(8),
-            completed_at: Some(hours_ago(6)),
-            resource_type: Some("EC2".into()),
-        }])),
-    );
+    answer(&mut app, effects);
     app
 }
 
-fn key(app: &mut App, code: KeyCode) {
-    app.update(Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+/// Connected, a list open.
+fn list(command: &str) -> App {
+    let mut app = connected();
+    let effects = app.run_command(command).unwrap();
+    answer(&mut app, effects);
+    app
 }
 
 fn draw_sized(app: &mut App, width: u16, height: u16) -> TestBackend {
@@ -123,34 +106,197 @@ fn draw_sized(app: &mut App, width: u16, height: u16) -> TestBackend {
 }
 
 fn draw(app: &mut App) -> TestBackend {
-    draw_sized(app, 90, 20)
+    draw_sized(app, 120, 18)
 }
 
 #[test]
-fn checking() {
-    insta::assert_snapshot!(draw(&mut demo_app()));
+fn services() {
+    insta::assert_snapshot!(draw(&mut connected()));
 }
 
 #[test]
-fn connected() {
-    let mut app = demo_app();
-    connect(&mut app);
+fn instances() {
+    insta::assert_snapshot!(draw(&mut list("ec2")));
+}
+
+#[test]
+fn instances_in_a_narrow_terminal() {
+    insta::assert_snapshot!(draw_sized(&mut list("ec2"), 80, 12));
+}
+
+#[test]
+fn instances_filtered_and_sorted() {
+    let mut app = list("ec2");
+    keys(&mut app, "/web");
+    key(&mut app, KeyCode::Enter);
+    keys(&mut app, "O");
     insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn drilled_down_to_rules() {
+    let mut app = list("ec2");
+    let effects = key(&mut app, KeyCode::Enter);
+    answer(&mut app, effects);
+    let effects = key(&mut app, KeyCode::Enter);
+    answer(&mut app, effects);
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn objects_of_a_folder() {
+    let mut app = list("s3");
+    let effects = key(&mut app, KeyCode::Enter);
+    answer(&mut app, effects);
+    keys(&mut app, "j");
+    let effects = key(&mut app, KeyCode::Enter);
+    answer(&mut app, effects);
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn list_loading_and_failed() {
+    let mut app = connected();
+    app.run_command("eip").unwrap();
+    insta::assert_snapshot!("list_loading", draw_sized(&mut app, 100, 8));
+    let view = app.view().id();
+    app.update(Msg::Fetched {
+        generation: 1,
+        view,
+        response: Box::new(Response::List {
+            kind: Kind::Ec2Addresses,
+            continued: false,
+            result: Err(BackendError::Other(
+                "UnauthorizedOperation: You are not authorized to perform this operation.".into(),
+            )),
+        }),
+    });
+    insta::assert_snapshot!("list_failed", draw_sized(&mut app, 100, 8));
+}
+
+#[test]
+fn details() {
+    let mut app = list("ec2");
+    keys(&mut app, "d");
+    let view = app.view().id();
+    app.update(Msg::Fetched {
+        generation: 1,
+        view,
+        response: Box::new(Response::Describe(Ok(Details {
+            sections: vec![
+                Section::new("Instance")
+                    .field("ID", "i-0a1b2c3d4e5f60001")
+                    .field("State", "running")
+                    .field("Type", "t4g.small"),
+                Section::new("Network")
+                    .field("Public IP", "203.0.113.10")
+                    .field(
+                        "Security groups",
+                        "shop-web (sg-0web00000000001), ssm-only (sg-0ssm00000000003)",
+                    ),
+            ],
+        }))),
+    });
+    insta::assert_snapshot!("details", draw_sized(&mut app, 100, 16));
+    keys(&mut app, "J");
+    app.update(Msg::Fetched {
+        generation: 1,
+        view,
+        response: Box::new(Response::Raw(Ok("{\n    \"Reservations\": [\n        {\n            \"InstanceId\": \"i-0a1b2c3d4e5f60001\",\n            \"CoreCount\": 2\n        }\n    ]\n}".into()))),
+    });
+    insta::assert_snapshot!("details_json", draw_sized(&mut app, 100, 16));
+}
+
+#[test]
+fn action_menu() {
+    let mut app = list("ec2");
+    keys(&mut app, "a");
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn confirm_with_the_name_typed() {
+    let mut app = list("ec2");
+    keys(&mut app, "a");
+    for _ in 0..3 {
+        key(&mut app, KeyCode::Down);
+    }
+    key(&mut app, KeyCode::Enter);
+    keys(&mut app, "shop-w");
+    insta::assert_snapshot!(draw_sized(&mut app, 100, 20));
+}
+
+#[test]
+fn form() {
+    let mut app = list("sg");
+    keys(&mut app, "a");
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Backspace);
+    keys(&mut app, "3");
+    insta::assert_snapshot!(draw_sized(&mut app, 100, 26));
+}
+
+#[test]
+fn command_line() {
+    let mut app = connected();
+    keys(&mut app, ":e");
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn logs() {
+    let mut app = list("ec2");
+    let effects = app.run_command("ec2").unwrap();
+    answer(&mut app, effects);
+    keys(&mut app, "c");
+    let effects = Vec::new();
+    answer(&mut app, effects);
+    let view = app.view().id();
+    let page = demo_page(
+        Kind::Ec2Containers,
+        &Scope::Instance("i-0a1b2c3d4e5f60001".into()),
+    );
+    app.update(Msg::Fetched {
+        generation: 1,
+        view,
+        response: Box::new(Response::List {
+            kind: Kind::Ec2Containers,
+            continued: false,
+            result: Ok(page),
+        }),
+    });
+    keys(&mut app, "l");
+    let view = app.view().id();
+    let lines = [
+        "2026-11-30T11:58:01Z INFO  GET /api/orders -> 200 (12 ms)",
+        "2026-11-30T11:58:40Z WARN  HV000271: Using `@Valid` on a container (java.util.List) is deprecated. You should apply the annotation on the type argument(s).",
+        "2026-11-30T11:59:12Z INFO  GET /api/cart -> 200 (8 ms)",
+    ]
+    .map(awsdeck_core::model::LogLine::parse)
+    .into();
+    app.update(Msg::Fetched {
+        generation: 1,
+        view,
+        response: Box::new(Response::Logs(Ok(lines))),
+    });
+    insta::assert_snapshot!(draw_sized(&mut app, 100, 10));
 }
 
 #[test]
 fn login_required() {
-    let mut app = demo_app();
+    let mut app = app();
     app.update(Msg::Identity {
         generation: 1,
         result: Err(BackendError::LoginRequired),
     });
-    insta::assert_snapshot!(draw(&mut app));
+    insta::assert_snapshot!(draw_sized(&mut app, 100, 18));
 }
 
 #[test]
-fn failed() {
-    let mut app = demo_app();
+fn no_credentials() {
+    let mut app = app();
     app.read_only = true;
     app.update(Msg::Identity {
         generation: 1,
@@ -158,147 +304,38 @@ fn failed() {
             "AWS rejects the credentials of this profile (InvalidClientTokenId)".into(),
         )),
     });
-    insta::assert_snapshot!(draw(&mut app));
+    insta::assert_snapshot!(draw_sized(&mut app, 100, 14));
 }
 
 #[test]
 fn profile_picker() {
-    let mut app = demo_app();
-    connect(&mut app);
-    key(&mut app, KeyCode::Char('P'));
-    insta::assert_snapshot!(draw(&mut app));
-}
-
-#[test]
-fn region_picker_filtered() {
-    let mut app = demo_app();
-    connect(&mut app);
-    key(&mut app, KeyCode::Char('R'));
-    for c in "/eu-".chars() {
-        key(&mut app, KeyCode::Char(c));
-    }
+    let mut app = connected();
+    keys(&mut app, "P");
     insta::assert_snapshot!(draw(&mut app));
 }
 
 #[test]
 fn help() {
-    let mut app = dashboard();
-    key(&mut app, KeyCode::Char('?'));
-    insta::assert_snapshot!(draw_sized(&mut app, 100, 30));
+    let mut app = connected();
+    keys(&mut app, "?");
+    insta::assert_snapshot!(draw_sized(&mut app, 100, 26));
 }
 
 #[test]
 fn no_profiles() {
     let mut app = App::new(Options::default());
-    insta::assert_snapshot!(draw(&mut app));
+    insta::assert_snapshot!(draw_sized(&mut app, 90, 10));
 }
 
 #[test]
-fn dashboard_while_loading() {
-    let mut app = app_with(true);
-    connect(&mut app);
-    fetched(&mut app, Response::Server(Ok(server())));
-    insta::assert_snapshot!(draw_sized(&mut app, 120, 30));
-}
-
-#[test]
-fn dashboard_loaded() {
-    insta::assert_snapshot!(draw_sized(&mut dashboard(), 120, 30));
-}
-
-#[test]
-fn dashboard_with_errors() {
-    let mut app = app_with(true);
-    connect(&mut app);
-    fetched(&mut app, Response::Server(Ok(server())));
-    fetched(
-        &mut app,
-        Response::Host(Err(BackendError::Other(
-            "AccessDeniedException: User is not authorized to perform ssm:SendCommand".into(),
-        ))),
-    );
-    fetched(
-        &mut app,
-        Response::Health(Health {
-            error: Some("dns error: failed to lookup address information".into()),
-            ..Health::default()
-        }),
-    );
-    fetched(&mut app, Response::S3Backup(Ok(None)));
-    insta::assert_snapshot!(draw_sized(&mut app, 120, 30));
-}
-
-#[test]
-fn logs() {
-    let mut app = dashboard();
-    key(&mut app, KeyCode::Enter);
-    let lines = [
-        "2026-11-30T11:58:01Z INFO  GET /api/orders -> 200 (12 ms)",
-        "2026-11-30T11:58:40Z WARN  HV000271: Using `@Valid` on a container (java.util.List) is deprecated. You should apply the annotation on the type argument(s).",
-        "2026-11-30T11:59:12Z INFO  GET /api/cart -> 200 (8 ms)",
-    ]
-    .map(LogLine::parse)
-    .into();
-    fetched(
-        &mut app,
-        Response::Logs {
-            container: "acme-shop-api-1".into(),
-            result: Ok(lines),
-        },
-    );
-    insta::assert_snapshot!(draw_sized(&mut app, 100, 12));
-}
-
-#[test]
-fn deploy_view_with_confirmation() {
-    let mut app = dashboard();
-    key(&mut app, KeyCode::Char('d'));
-    key(&mut app, KeyCode::Up);
-    key(&mut app, KeyCode::Enter);
-    for c in "b7d3".chars() {
-        key(&mut app, KeyCode::Char(c));
-    }
-    insta::assert_snapshot!(draw_sized(&mut app, 110, 26));
-}
-
-#[test]
-fn deploy_running() {
-    let mut app = dashboard();
-    key(&mut app, KeyCode::Char('d'));
-    key(&mut app, KeyCode::Up);
-    key(&mut app, KeyCode::Enter);
-    for c in "b7d3e015".chars() {
-        key(&mut app, KeyCode::Char(c));
-    }
-    key(&mut app, KeyCode::Enter);
-    fetched(
-        &mut app,
-        Response::DeployStarted {
-            release: "b7d3e015".into(),
-            result: Ok("0b1c-cmd".into()),
-        },
-    );
-    fetched(
-        &mut app,
-        Response::CommandRun {
-            command_id: "0b1c-cmd".into(),
-            result: Ok(CommandRun {
-                status: "InProgress".into(),
-                output: "settings from /acme-shop/prod: 9 parameters, no changes\npulling images for release b7d3e015\n"
-                    .into(),
-                finished: false,
-            }),
-        },
-    );
-    insta::assert_snapshot!(draw_sized(&mut app, 110, 22));
-}
-
-#[test]
-fn records_where_the_header_is_clickable() {
-    let mut app = demo_app();
+fn records_where_the_header_and_the_path_are_clickable() {
+    let mut app = list("ec2");
     draw(&mut app);
     assert_eq!(app.areas.profile, Rect::new(10, 0, 17, 1));
     assert_eq!(app.areas.region, Rect::new(29, 0, 19, 1));
+    assert_eq!(app.areas.crumbs.len(), 2);
+    assert_eq!(app.areas.crumbs[0], (0, Rect::new(1, 1, 8, 1)));
+    assert!(!app.areas.columns.is_empty());
 }
 
 #[test]
@@ -311,14 +348,13 @@ fn wraps_at_spaces_and_breaks_long_words() {
 
 #[test]
 fn small_terminals_do_not_panic() {
-    let mut apps = vec![dashboard(), demo_app()];
-    let mut logs = dashboard();
-    key(&mut logs, KeyCode::Enter);
-    apps.push(logs);
-    let mut deploy = dashboard();
-    key(&mut deploy, KeyCode::Char('d'));
-    key(&mut deploy, KeyCode::Enter);
-    apps.push(deploy);
+    let mut apps = vec![connected(), list("ec2"), list("s3"), app()];
+    let mut with_menu = list("ec2");
+    keys(&mut with_menu, "a");
+    apps.push(with_menu);
+    let mut with_details = list("ec2");
+    keys(&mut with_details, "d");
+    apps.push(with_details);
     for app in &mut apps {
         for (width, height) in [(1, 1), (10, 3), (30, 8), (60, 15)] {
             draw_sized(app, width, height);

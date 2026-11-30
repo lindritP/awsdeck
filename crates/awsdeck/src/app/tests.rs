@@ -1,14 +1,17 @@
 use awsdeck_core::{
-    backend::DemoBackend,
+    backend::{Backend, DemoBackend},
     guard::Confirmation,
-    model::{Container, Usage},
     profiles::ProfileKind,
+    resource::Action,
 };
-use jiff::SignedDuration;
 
 use super::*;
 
-pub(crate) fn profiles() -> Vec<Profile> {
+pub(crate) fn now() -> Timestamp {
+    "2026-11-30T12:00:00Z".parse().unwrap()
+}
+
+fn profiles() -> Vec<Profile> {
     let profile = |name: &str, kind, region: Option<&str>| Profile {
         name: name.into(),
         kind,
@@ -24,16 +27,9 @@ pub(crate) fn profiles() -> Vec<Profile> {
 fn app(options: Options) -> App {
     App::new(Options {
         profiles: profiles(),
+        now: now(),
         ..options
     })
-}
-
-pub(crate) fn now() -> Timestamp {
-    "2026-11-30T12:00:00Z".parse().unwrap()
-}
-
-pub(crate) fn hours_ago(hours: i64) -> Timestamp {
-    now() - SignedDuration::from_hours(hours)
 }
 
 fn key(app: &mut App, code: KeyCode) -> Vec<Effect> {
@@ -69,15 +65,97 @@ fn session(app: &App) -> &Session {
     app.session.as_ref().unwrap()
 }
 
-fn requests(effects: &[Effect]) -> Vec<&Request> {
+/// The requests among the effects, with the view that asked.
+fn requests(effects: &[Effect]) -> Vec<(u64, &Request)> {
     effects
         .iter()
         .filter_map(|effect| match effect {
-            Effect::Fetch { request, .. } => Some(request),
+            Effect::Fetch { view, request, .. } => Some((*view, request.as_ref())),
             _ => None,
         })
         .collect()
 }
+
+fn list_requests(effects: &[Effect]) -> Vec<(Kind, Scope, Option<String>)> {
+    requests(effects)
+        .into_iter()
+        .filter_map(|(_, request)| match request {
+            Request::List { kind, scope, token } => Some((*kind, scope.clone(), token.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What the demo backend has for a list, with a fixed clock.
+pub(crate) fn demo_page(kind: Kind, scope: &Scope) -> Page {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let target = Target {
+                profile: DemoBackend::FIRST_PROFILE.into(),
+                region: "eu-central-1".into(),
+            };
+            DemoBackend::fixed(now())
+                .list(&target, kind, scope, None)
+                .await
+                .unwrap()
+        })
+}
+
+/// Answers the request of the view on top, as the runtime would.
+fn answer(app: &mut App, effects: &[Effect]) -> Vec<Effect> {
+    let mut next = Vec::new();
+    for (view, request) in requests(effects) {
+        let response = match request {
+            Request::List { kind, scope, token } => Response::List {
+                kind: *kind,
+                continued: token.is_some(),
+                result: Ok(demo_page(*kind, scope)),
+            },
+            _ => continue,
+        };
+        next.extend(app.update(Msg::Fetched {
+            generation: app.generation,
+            view,
+            response: Box::new(response),
+        }));
+    }
+    next
+}
+
+/// Connected with the profile `prod`, the service list loaded.
+fn connected(options: Options) -> App {
+    let mut app = app(Options {
+        profile_arg: Some("prod".into()),
+        ..options
+    });
+    app.start();
+    let effects = app.update(Msg::Identity {
+        generation: 1,
+        result: Ok(identity()),
+    });
+    answer(&mut app, &effects);
+    app
+}
+
+/// Connected, with the EC2 instances open.
+fn instances(options: Options) -> App {
+    let mut app = connected(options);
+    let effects = key(&mut app, KeyCode::Enter);
+    answer(&mut app, &effects);
+    app
+}
+
+fn top_list(app: &App) -> &ListView {
+    match app.view() {
+        View::List(list) => list,
+        other => panic!("not a list: {other:?}"),
+    }
+}
+
+// ---------- profiles and login ----------
 
 #[test]
 fn starts_with_the_profile_from_the_command_line_first() {
@@ -104,40 +182,12 @@ fn then_the_settings_then_aws_profile_then_default() {
         ..Options::default()
     });
     assert_eq!(session(&from_config).profile, "prod");
-
     let from_env = app(Options {
         env_profile: Some("staging".into()),
         ..Options::default()
     });
     assert_eq!(session(&from_env).profile, "staging");
-
     assert_eq!(session(&app(Options::default())).profile, "default");
-}
-
-#[test]
-fn the_project_chooses_profile_and_region_unless_the_command_line_does() {
-    let mut project = DemoBackend::project();
-    project.project.profile = Some("staging".into());
-    project.project.region = Some("ap-south-1".into());
-    let from_project = app(Options {
-        project: Some(project.clone()),
-        config: Config {
-            default_profile: Some("prod".into()),
-            ..Config::default()
-        },
-        ..Options::default()
-    });
-    assert_eq!(session(&from_project).profile, "staging");
-    assert_eq!(session(&from_project).region, "ap-south-1");
-
-    let from_arguments = app(Options {
-        project: Some(project),
-        profile_arg: Some("prod".into()),
-        region_arg: Some("us-west-2".into()),
-        ..Options::default()
-    });
-    assert_eq!(session(&from_arguments).profile, "prod");
-    assert_eq!(session(&from_arguments).region, "us-west-2");
 }
 
 #[test]
@@ -152,11 +202,11 @@ fn region_from_the_command_line_beats_the_profile() {
 
 #[test]
 fn profile_without_region_falls_back() {
-    let app_with_env = app(Options {
+    let with_env = app(Options {
         env_region: Some("ap-south-1".into()),
         ..Options::default()
     });
-    assert_eq!(session(&app_with_env).region, "ap-south-1");
+    assert_eq!(session(&with_env).region, "ap-south-1");
     assert_eq!(session(&app(Options::default())).region, FALLBACK_REGION);
 }
 
@@ -199,7 +249,6 @@ fn expired_sso_asks_to_log_in_and_checks_again_afterwards() {
         result: Err(BackendError::LoginRequired),
     });
     assert!(matches!(app.overlay, Some(Overlay::Login)));
-
     let effects = key(&mut app, KeyCode::Enter);
     assert_eq!(
         effects,
@@ -207,9 +256,7 @@ fn expired_sso_asks_to_log_in_and_checks_again_afterwards() {
             profile: "prod".into()
         }]
     );
-    assert!(app.overlay.is_none());
     assert_eq!(session(&app).status, Status::LoggingIn);
-
     let effects = app.update(Msg::LoginFinished {
         profile: "prod".into(),
         result: Ok(()),
@@ -221,25 +268,13 @@ fn expired_sso_asks_to_log_in_and_checks_again_afterwards() {
 fn failed_login_leaves_the_session_waiting_for_a_login() {
     let mut app = app(Options::default());
     app.start();
-    key(&mut app, KeyCode::Char('l'));
+    key(&mut app, KeyCode::Char('L'));
     app.update(Msg::LoginFinished {
         profile: "default".into(),
         result: Err("aws not found".into()),
     });
     assert_eq!(session(&app).status, Status::LoginRequired);
     assert_eq!(app.notice.as_ref().unwrap().kind, NoticeKind::Error);
-}
-
-#[test]
-fn choosing_a_profile_switches_to_its_region() {
-    let mut app = app(Options::default());
-    app.start();
-    key(&mut app, KeyCode::Char('P'));
-    let effects = keys(&mut app, "/stag");
-    assert!(effects.is_empty());
-    let effects = key(&mut app, KeyCode::Enter);
-    assert_eq!(effects, [check(2, "staging", "eu-west-1")]);
-    assert!(app.overlay.is_none());
 }
 
 #[test]
@@ -256,41 +291,17 @@ fn l_in_the_profile_picker_logs_in_with_the_highlighted_profile() {
         }]
     );
     assert!(matches!(app.overlay, Some(Overlay::Profiles(_))));
-    // the current session is not the one logging in
-    assert_eq!(session(&app).status, Status::Checking);
-}
-
-#[test]
-fn choosing_a_region_checks_again() {
-    let mut app = app(Options::default());
-    app.start();
-    key(&mut app, KeyCode::Char('R'));
-    keys(&mut app, "/frankfurt");
-    let effects = key(&mut app, KeyCode::Enter);
-    assert_eq!(effects, [check(2, "default", "eu-central-1")]);
 }
 
 #[test]
 fn escape_closes_overlays() {
     let mut app = app(Options::default());
-    for open in ['P', 'R', '?'] {
+    for open in ['P', 'R', '?', ':'] {
         key(&mut app, KeyCode::Char(open));
         assert!(app.overlay.is_some());
         key(&mut app, KeyCode::Esc);
         assert!(app.overlay.is_none(), "{open}");
     }
-}
-
-#[test]
-fn q_quits_but_not_inside_a_filter() {
-    let mut app = app(Options::default());
-    key(&mut app, KeyCode::Char('P'));
-    keys(&mut app, "/q");
-    assert!(!app.should_quit);
-    key(&mut app, KeyCode::Esc);
-    key(&mut app, KeyCode::Esc);
-    key(&mut app, KeyCode::Char('q'));
-    assert!(app.should_quit);
 }
 
 #[test]
@@ -309,7 +320,6 @@ fn ctrl_c_always_quits() {
 fn notices_disappear_after_a_while() {
     let mut app = app(Options::default());
     key(&mut app, KeyCode::Char('T'));
-    assert_eq!(app.theme.name, "catppuccin");
     assert!(app.notice.is_some());
     for _ in 0..NOTICE_TICKS {
         tick(&mut app);
@@ -339,287 +349,356 @@ fn clicks_on_the_header_open_the_pickers() {
     assert!(matches!(app.overlay, Some(Overlay::Regions(_))));
 }
 
-// ---------- dashboard ----------
-
-/// The demo project, connected; the first requests are answered with `server`.
-fn dashboard_app(protected: bool, read_only: bool) -> App {
-    let mut app = App::new(Options {
-        profiles: profiles(),
-        project: Some(DemoBackend::project()),
-        profile_arg: Some("prod".into()),
-        config: Config {
-            protected_profiles: if protected {
-                vec!["prod".into()]
-            } else {
-                vec![]
-            },
-            ..Config::default()
-        },
-        read_only,
-        now: now(),
-        ..Options::default()
-    });
-    app.start();
-    app.update(Msg::Identity {
-        generation: 1,
-        result: Ok(identity()),
-    });
-    app
-}
-
-pub(crate) fn server() -> Server {
-    Server {
-        instance_id: "i-0abc".into(),
-        name: Some("acme-shop".into()),
-        state: "running".into(),
-        instance_type: "t4g.small".into(),
-        public_ip: Some("203.0.113.10".into()),
-        launched_at: Some(hours_ago(24 * 47)),
-        ssm_ping: Some("Online".into()),
-    }
-}
-
-pub(crate) fn container(service: &str, image: &str, status: &str) -> Container {
-    Container {
-        name: format!("acme-shop-{service}-1"),
-        service: Some(service.into()),
-        project: Some("acme-shop".into()),
-        image: image.into(),
-        state: "running".into(),
-        status: status.into(),
-        health: status.contains("(healthy)").then(|| "healthy".to_owned()),
-        cpu: Some("0.52%".into()),
-        memory: Some("412.6MiB".into()),
-    }
-}
-
-pub(crate) fn host() -> Host {
-    let ecr = "111122223333.dkr.ecr.eu-central-1.amazonaws.com";
-    Host {
-        uptime_secs: Some(47 * 86_400),
-        load: Some("0.07 0.04 0.01".into()),
-        memory: Some(Usage {
-            total: 2_000_000_000,
-            used: 900_000_000,
-            available: 800_000_000,
-        }),
-        disk: Some(Usage {
-            total: 32_000_000_000,
-            used: 11_000_000_000,
-            available: 21_000_000_000,
-        }),
-        reboot_required: Some(true),
-        containers: vec![
-            container(
-                "api",
-                &format!("{ecr}/shop-api:4f2a9c1e"),
-                "Up 2 days (healthy)",
-            ),
-            container("caddy", "caddy:2.11.7-alpine", "Up 10 days"),
-            container("web", &format!("{ecr}/shop-web:4f2a9c1e"), "Up 2 days"),
-        ],
-    }
-}
-
-pub(crate) fn releases() -> Vec<Release> {
-    [
-        ("b7d3e015", 3, true),
-        ("4f2a9c1e", 50, true),
-        ("half0001", 60, false),
-    ]
-    .map(|(tag, hours, complete)| Release {
-        tag: tag.into(),
-        pushed_at: hours_ago(hours),
-        repositories: if complete { 2 } else { 1 },
-        complete,
-    })
-    .into()
-}
-
-fn fetched(app: &mut App, response: Response) -> Vec<Effect> {
-    let generation = app.generation;
-    app.update(Msg::Fetched {
-        generation,
-        response,
-    })
-}
-
-/// Answers the first round of requests like the AWS backend would.
-fn load(app: &mut App) {
-    fetched(app, Response::Server(Ok(server())));
-    fetched(app, Response::Host(Ok(host())));
-    fetched(app, Response::Releases(Ok(releases())));
-    fetched(app, Response::Deployments(Ok(vec![])));
-}
+// ---------- browsing ----------
 
 #[test]
-fn once_connected_the_dashboard_asks_for_everything_but_the_host() {
-    let mut app = App::new(Options {
-        profiles: profiles(),
-        project: Some(DemoBackend::project()),
+fn the_start_page_counts_every_kind_once_connected() {
+    let mut app = app(Options {
         profile_arg: Some("prod".into()),
         ..Options::default()
     });
     app.start();
     assert!(
-        requests(&tick(&mut app)).is_empty(),
+        tick(&mut app).is_empty(),
         "nothing before the credentials are checked"
     );
     let effects = app.update(Msg::Identity {
         generation: 1,
         result: Ok(identity()),
     });
-    let kinds: Vec<&str> = requests(&effects)
-        .iter()
-        .map(|request| match request {
-            Request::Server { .. } => "server",
-            Request::Health { .. } => "health",
-            Request::Releases { .. } => "releases",
-            Request::Deployments { .. } => "deployments",
-            Request::S3Backup { .. } => "s3",
-            Request::BackupJobs { .. } => "jobs",
-            _ => "other",
-        })
+    let kinds: Vec<Kind> = list_requests(&effects)
+        .into_iter()
+        .map(|(kind, ..)| kind)
         .collect();
-    assert_eq!(
-        kinds,
-        ["server", "health", "releases", "deployments", "s3", "jobs"]
-    );
-    assert!(
-        requests(&tick(&mut app)).is_empty(),
-        "nothing twice while loading"
-    );
-}
-
-#[test]
-fn the_host_is_read_once_the_server_is_known() {
-    let mut app = dashboard_app(false, false);
-    fetched(&mut app, Response::Server(Ok(server())));
-    let effects = tick(&mut app);
-    assert_eq!(
-        requests(&effects),
-        [&Request::Host {
-            instance_id: "i-0abc".into(),
-            compose_project: Some("acme-shop".into()),
-        }]
-    );
-}
-
-#[test]
-fn no_status_script_on_a_server_that_session_manager_cannot_reach() {
-    let mut app = dashboard_app(false, false);
-    let lost = Server {
-        ssm_ping: Some("ConnectionLost".into()),
-        ..server()
+    assert_eq!(kinds.len(), awsdeck_core::catalog::top_level().count());
+    assert!(tick(&mut app).is_empty(), "not twice");
+    answer(&mut app, &effects);
+    let View::Services(services) = app.view() else {
+        panic!("the start page");
     };
-    fetched(&mut app, Response::Server(Ok(lost)));
-    assert!(requests(&tick(&mut app)).is_empty());
+    assert_eq!(services.rows[0].count, Some(Ok((4, false))));
 }
 
 #[test]
-fn asks_again_after_the_interval() {
-    let mut app = dashboard_app(false, false);
-    fetched(&mut app, Response::Health(Health::default()));
-    let health_requests = |effects: &[Effect]| {
-        requests(effects)
-            .iter()
-            .filter(|r| matches!(r, Request::Health { .. }))
-            .count()
-    };
-    let mut asked = 0;
-    for _ in 0..300 {
-        asked += health_requests(&tick(&mut app));
-    }
-    assert_eq!(asked, 1);
-}
-
-#[test]
-fn answers_for_another_profile_are_ignored() {
-    let mut app = dashboard_app(false, false);
-    app.update(Msg::Fetched {
-        generation: app.generation - 1,
-        response: Response::Server(Ok(server())),
-    });
-    assert!(app.dashboard.server.value.is_none());
-}
-
-#[test]
-fn an_expired_session_during_a_request_asks_to_log_in() {
-    let mut app = dashboard_app(false, false);
-    fetched(&mut app, Response::Server(Err(BackendError::LoginRequired)));
-    assert_eq!(session(&app).status, Status::LoginRequired);
-    assert!(matches!(app.overlay, Some(Overlay::Login)));
-    assert!(app.dashboard.server.error.is_some());
-}
-
-#[test]
-fn errors_keep_the_last_value() {
-    let mut app = dashboard_app(false, false);
-    fetched(&mut app, Response::Server(Ok(server())));
-    for _ in 0..300 {
-        tick(&mut app);
-    }
-    fetched(
-        &mut app,
-        Response::Server(Err(BackendError::Other("throttled".into()))),
-    );
-    assert_eq!(app.dashboard.server.value, Some(server()));
-    assert_eq!(app.dashboard.server.error.as_deref(), Some("throttled"));
-}
-
-#[test]
-fn tab_moves_the_focus_and_enter_opens_the_logs() {
-    let mut app = dashboard_app(false, false);
-    load(&mut app);
-    assert_eq!(app.dashboard.focus, Tile::Containers);
-    key(&mut app, KeyCode::Tab);
-    assert_eq!(app.dashboard.focus, Tile::Deployment);
-    key(&mut app, KeyCode::Tab);
-    assert_eq!(app.dashboard.focus, Tile::Server);
-    key(&mut app, KeyCode::BackTab);
-    key(&mut app, KeyCode::BackTab);
-
-    key(&mut app, KeyCode::Char('j'));
+fn enter_drills_down_and_escape_goes_back() {
+    let mut app = instances(Options::default());
+    assert_eq!(top_list(&app).items.len(), 4);
+    // shop-web-1 → its security groups
     let effects = key(&mut app, KeyCode::Enter);
-    assert!(matches!(&app.view, View::Logs(logs) if logs.container == "acme-shop-caddy-1"));
+    let [(kind, scope, None)] = &list_requests(&effects)[..] else {
+        panic!("one first page");
+    };
+    let (kind, scope) = (*kind, scope.clone());
+    assert_eq!(kind, Kind::Ec2SecurityGroups);
     assert_eq!(
-        requests(&effects),
-        [&Request::Logs {
-            instance_id: "i-0abc".into(),
-            container: "acme-shop-caddy-1".into(),
-            since: None,
-        }]
+        scope,
+        Scope::SecurityGroups(vec![
+            "sg-0web00000000001".into(),
+            "sg-0ssm00000000003".into()
+        ])
     );
-
-    let line = LogLine::parse("2026-11-30T11:59:00Z started");
-    fetched(
-        &mut app,
-        Response::Logs {
-            container: "acme-shop-caddy-1".into(),
-            result: Ok(vec![line.clone()]),
-        },
-    );
-    let mut next = Vec::new();
-    for _ in 0..50 {
-        next.extend(tick(&mut app));
-    }
-    assert!(
-        requests(&next).contains(&&Request::Logs {
-            instance_id: "i-0abc".into(),
-            container: "acme-shop-caddy-1".into(),
-            since: line.at,
-        }),
-        "the next read continues after the newest line"
-    );
+    assert_eq!(top_list(&app).title, "shop-web-1 › Security Groups");
+    answer(&mut app, &effects);
+    assert_eq!(top_list(&app).items.len(), 2);
 
     key(&mut app, KeyCode::Esc);
-    assert!(matches!(app.view, View::Dashboard));
+    assert_eq!(top_list(&app).kind, Kind::Ec2Instances);
+    key(&mut app, KeyCode::Char('q'));
+    assert!(matches!(app.view(), View::Services(_)));
+    assert!(!app.should_quit);
+    key(&mut app, KeyCode::Char('q'));
+    assert!(app.should_quit);
 }
 
 #[test]
-fn shells_on_the_server_and_in_containers() {
-    let mut app = dashboard_app(false, false);
-    load(&mut app);
+fn the_next_page_loads_at_the_end_of_the_list() {
+    let mut app = instances(Options::default());
+    let id = app.view().id();
+    let mut page = demo_page(Kind::Ec2Instances, &Scope::Region);
+    page.next = Some("page-2".into());
+    app.update(Msg::Fetched {
+        generation: app.generation,
+        view: id,
+        response: Box::new(Response::List {
+            kind: Kind::Ec2Instances,
+            continued: false,
+            result: Ok(page),
+        }),
+    });
+    assert!(list_requests(&keys(&mut app, "jj")).is_empty());
+    let effects = keys(&mut app, "j");
+    assert_eq!(
+        list_requests(&effects),
+        [(Kind::Ec2Instances, Scope::Region, Some("page-2".into()))]
+    );
+}
+
+#[test]
+fn answers_for_a_closed_view_are_dropped() {
+    let mut app = instances(Options::default());
+    let effects = key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Esc);
+    answer(&mut app, &effects);
+    assert_eq!(top_list(&app).kind, Kind::Ec2Instances);
+    assert_eq!(top_list(&app).items.len(), 4, "the instances are untouched");
+}
+
+#[test]
+fn lists_reload_on_their_own() {
+    let mut app = instances(Options::default());
+    let every = awsdeck_core::catalog::info(Kind::Ec2Instances)
+        .refresh_secs
+        .unwrap()
+        * TICKS_PER_SECOND;
+    let mut reloads = 0;
+    for _ in 0..every {
+        reloads += list_requests(&tick(&mut app)).len();
+    }
+    assert_eq!(reloads, 1);
+}
+
+#[test]
+fn commands_jump_to_a_list() {
+    let mut app = instances(Options::default());
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char(':'));
+    let effects = keys(&mut app, "s");
+    assert!(effects.is_empty());
+    let effects = key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        list_requests(&effects)[0].0,
+        Kind::Ec2SecurityGroups,
+        ":s suggests sg first"
+    );
+    assert_eq!(app.views.len(), 2, "a new path from the start page");
+
+    key(&mut app, KeyCode::Char(':'));
+    keys(&mut app, "lambda");
+    key(&mut app, KeyCode::Enter);
+    assert!(
+        app.notice
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("unknown command")
+    );
+}
+
+#[test]
+fn the_filter_takes_every_key() {
+    let mut app = instances(Options::default());
+    keys(&mut app, "/q");
+    assert!(!app.should_quit);
+    assert_eq!(top_list(&app).filter, "q");
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(top_list(&app).filter, "");
+    keys(&mut app, "/bast");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(top_list(&app).selected_item().unwrap().name, "bastion");
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(top_list(&app).filter, "", "esc clears a kept filter first");
+    assert_eq!(top_list(&app).kind, Kind::Ec2Instances);
+}
+
+#[test]
+fn details_and_raw_json() {
+    let mut app = instances(Options::default());
+    let effects = keys(&mut app, "d");
+    assert!(matches!(
+        requests(&effects)[..],
+        [(_, Request::Describe { .. })]
+    ));
+    let effects = keys(&mut app, "J");
+    assert!(matches!(requests(&effects)[..], [(_, Request::Raw { .. })]));
+    assert!(keys(&mut app, "JJ").is_empty(), "asked once");
+}
+
+// ---------- actions ----------
+
+fn select(app: &mut App, name: &str) {
+    let View::List(list) = app.view_mut() else {
+        panic!("a list");
+    };
+    let position = list
+        .visible()
+        .iter()
+        .position(|&index| list.items[index].name == name)
+        .unwrap();
+    list.selected = position;
+}
+
+#[test]
+fn stopping_on_a_protected_profile_needs_the_name_typed() {
+    let mut app = instances(Options {
+        config: Config {
+            protected_profiles: vec!["prod".into()],
+            ..Config::default()
+        },
+        ..Options::default()
+    });
+    key(&mut app, KeyCode::Char('a'));
+    let Some(Overlay::Actions(menu)) = &app.overlay else {
+        panic!("the menu");
+    };
+    let stop = menu
+        .specs
+        .iter()
+        .position(|spec| spec.action == Action::Stop)
+        .unwrap();
+    for _ in 0..stop {
+        key(&mut app, KeyCode::Down);
+    }
+    key(&mut app, KeyCode::Enter);
+    let Some(Overlay::Confirm(confirm)) = &app.overlay else {
+        panic!("asks first");
+    };
+    assert_eq!(
+        confirm.confirmation,
+        Confirmation::TypeName("shop-web-1".into())
+    );
+    assert!(
+        confirm
+            .lines
+            .iter()
+            .any(|line| line.contains("i-0a1b2c3d4e5f60001"))
+    );
+
+    keys(&mut app, "shop-web-");
+    assert!(key(&mut app, KeyCode::Enter).is_empty());
+    let effects = keys(&mut app, "1");
+    assert!(effects.is_empty());
+    let effects = key(&mut app, KeyCode::Enter);
+    let [(view, Request::Act(pending))] = requests(&effects)[..] else {
+        panic!("runs: {effects:?}");
+    };
+    assert_eq!(pending.spec.action, Action::Stop);
+
+    let effects = app.update(Msg::Fetched {
+        generation: app.generation,
+        view,
+        response: Box::new(Response::Act {
+            pending: pending.clone(),
+            result: Ok(Outcome::message("Stopping shop-web-1")),
+        }),
+    });
+    let Some(Effect::Record(entry)) = effects.first() else {
+        panic!("logged: {effects:?}");
+    };
+    assert_eq!(entry.action, "stop");
+    assert_eq!(entry.target, "EC2 instances i-0a1b2c3d4e5f60001");
+    assert_eq!(entry.outcome, "ok: Stopping shop-web-1");
+    assert_eq!(list_requests(&effects).len(), 1, "the list is read again");
+    assert_eq!(app.notice.as_ref().unwrap().text, "Stopping shop-web-1");
+}
+
+#[test]
+fn an_open_profile_asks_yes_or_no() {
+    let mut app = instances(Options::default());
+    let stop = |app: &mut App| {
+        key(app, KeyCode::Char('a'));
+        let Some(Overlay::Actions(menu)) = &app.overlay else {
+            panic!("the menu");
+        };
+        let index = menu
+            .specs
+            .iter()
+            .position(|spec| spec.action == Action::Reboot)
+            .unwrap();
+        for _ in 0..index {
+            key(app, KeyCode::Down);
+        }
+        key(app, KeyCode::Enter);
+    };
+    stop(&mut app);
+    let Some(Overlay::Confirm(confirm)) = &app.overlay else {
+        panic!("asks first");
+    };
+    assert_eq!(confirm.confirmation, Confirmation::YesNo);
+    assert!(keys(&mut app, "n").is_empty());
+    stop(&mut app);
+    assert!(matches!(
+        requests(&keys(&mut app, "y"))[..],
+        [(_, Request::Act(_))]
+    ));
+}
+
+#[test]
+fn a_failed_action_is_logged_and_shown() {
+    let mut app = instances(Options::default());
+    select(&mut app, "shop-worker");
+    let item = top_list(&app).selected_item().unwrap().clone();
+    let spec = awsdeck_core::catalog::actions(Kind::Ec2Instances, &Scope::Region, &item)
+        .into_iter()
+        .find(|spec| spec.action == Action::Start)
+        .unwrap();
+    let pending = Pending {
+        kind: Kind::Ec2Instances,
+        scope: Scope::Region,
+        item,
+        spec,
+        inputs: vec![],
+        view: app.view().id(),
+    };
+    let effects = app.update(Msg::Fetched {
+        generation: app.generation,
+        view: pending.view,
+        response: Box::new(Response::Act {
+            pending: Box::new(pending),
+            result: Err(BackendError::Other("UnauthorizedOperation: no".into())),
+        }),
+    });
+    let Some(Effect::Record(entry)) = effects.first() else {
+        panic!("logged");
+    };
+    assert_eq!(entry.outcome, "failed: UnauthorizedOperation: no");
+    assert_eq!(app.notice.as_ref().unwrap().kind, NoticeKind::Error);
+}
+
+#[test]
+fn forms_ask_before_the_action_runs() {
+    let mut app = connected(Options::default());
+    let effects = app.run_command("s3").unwrap();
+    answer(&mut app, &effects);
+    let effects = key(&mut app, KeyCode::Enter);
+    answer(&mut app, &effects);
+    select(&mut app, "index.html");
+    keys(&mut app, "D");
+    let Some(Overlay::Form(form)) = &app.overlay else {
+        panic!("asks where to save");
+    };
+    assert_eq!(form.pending.inputs, ["~/Downloads/index.html"]);
+    key(&mut app, KeyCode::Backspace);
+    keys(&mut app, "x");
+    let effects = key(&mut app, KeyCode::Enter);
+    let [(_, Request::Act(pending))] = requests(&effects)[..] else {
+        panic!("a download needs no confirmation: {effects:?}");
+    };
+    assert_eq!(pending.inputs, ["~/Downloads/index.htmx"]);
+}
+
+#[test]
+fn read_only_blocks_changes_and_shells_but_not_reading() {
+    let mut app = instances(Options {
+        read_only: true,
+        ..Options::default()
+    });
+    assert!(keys(&mut app, "s").is_empty(), "no shell");
+    key(&mut app, KeyCode::Char('a'));
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Enter);
+    assert!(app.overlay.is_none());
+    assert!(app.notice.as_ref().unwrap().text.contains("read-only"));
+    // copying the ID changes nothing in AWS
+    assert_eq!(
+        keys(&mut app, "y"),
+        [Effect::Copy("i-0a1b2c3d4e5f60001".into())]
+    );
+}
+
+#[test]
+fn shells_and_containers() {
+    let mut app = instances(Options::default());
     let target = Target {
         profile: "prod".into(),
         region: "eu-central-1".into(),
@@ -628,174 +707,44 @@ fn shells_on_the_server_and_in_containers() {
         keys(&mut app, "s"),
         [Effect::Shell {
             target: target.clone(),
-            instance_id: "i-0abc".into(),
-            command: Some("sudo docker exec -it acme-shop-api-1 sh".into()),
+            instance: "i-0a1b2c3d4e5f60001".into(),
+            command: None,
         }]
     );
-    app.dashboard.focus = Tile::Server;
+    let effects = keys(&mut app, "c");
+    assert_eq!(
+        list_requests(&effects),
+        [(
+            Kind::Ec2Containers,
+            Scope::Instance("i-0a1b2c3d4e5f60001".into()),
+            None
+        )]
+    );
+    answer(&mut app, &effects);
     assert_eq!(
         keys(&mut app, "s"),
         [Effect::Shell {
             target,
-            instance_id: "i-0abc".into(),
-            command: Some("sudo -iu ec2-user".into()),
+            instance: "i-0a1b2c3d4e5f60001".into(),
+            command: Some("sudo docker exec -it shop-api-1 sh".into()),
         }]
     );
+    let effects = keys(&mut app, "l");
+    assert!(matches!(
+        &requests(&effects)[..],
+        [(_, Request::Logs { container, since: None, .. })] if container == "shop-api-1"
+    ));
 }
 
 #[test]
-fn read_only_blocks_shells_and_deployments() {
-    let mut app = dashboard_app(false, true);
-    load(&mut app);
-    assert!(keys(&mut app, "s").is_empty());
-    assert_eq!(app.notice.as_ref().unwrap().kind, NoticeKind::Error);
-    keys(&mut app, "d");
+fn another_region_keeps_the_list_but_not_its_items() {
+    let mut app = instances(Options::default());
     key(&mut app, KeyCode::Enter);
-    assert!(app.overlay.is_none());
-    assert!(app.notice.as_ref().unwrap().text.contains("read-only"));
-}
-
-#[test]
-fn redeploy_on_a_protected_profile_needs_the_tag_typed() {
-    let mut app = dashboard_app(true, false);
-    load(&mut app);
-    keys(&mut app, "d");
-    let View::Deploy(view) = &app.view else {
-        panic!("the deploy view is open");
-    };
-    assert_eq!(
-        view.releases.selected(),
-        Some(1),
-        "starts on the running release"
-    );
-    key(&mut app, KeyCode::Up);
-    key(&mut app, KeyCode::Enter);
-    let Some(Overlay::Confirm(confirm)) = &app.overlay else {
-        panic!("asks first");
-    };
-    assert_eq!(
-        confirm.confirmation,
-        Confirmation::TypeName("b7d3e015".into())
-    );
-
-    assert!(keys(&mut app, "b7d3e01").is_empty());
-    assert!(key(&mut app, KeyCode::Enter).is_empty(), "not yet");
-    keys(&mut app, "5");
+    key(&mut app, KeyCode::Char('R'));
+    keys(&mut app, "/ireland");
     let effects = key(&mut app, KeyCode::Enter);
-    assert_eq!(
-        requests(&effects),
-        [&Request::StartDeploy {
-            instance_id: "i-0abc".into(),
-            deploy: DemoBackend::project().deploy.unwrap(),
-            release: "b7d3e015".into(),
-        }]
-    );
-    assert!(app.dashboard.is_deploying());
-
-    let effects = fetched(
-        &mut app,
-        Response::DeployStarted {
-            release: "b7d3e015".into(),
-            result: Ok("cmd-1".into()),
-        },
-    );
-    let [Effect::Record(entry)] = effects.as_slice() else {
-        panic!("the action is logged: {effects:?}");
-    };
-    assert_eq!(entry.action, "redeploy");
-    assert_eq!(entry.target, "i-0abc release b7d3e015");
-    assert_eq!(entry.account.as_deref(), Some("111122223333"));
-    assert_eq!(entry.outcome, "ok: SSM command cmd-1");
-
-    let effects = tick(&mut app);
-    assert!(requests(&effects).contains(&&Request::CommandRun {
-        instance_id: "i-0abc".into(),
-        command_id: "cmd-1".into(),
-    }));
-    fetched(
-        &mut app,
-        Response::CommandRun {
-            command_id: "cmd-1".into(),
-            result: Ok(CommandRun {
-                status: "Success".into(),
-                output: "release b7d3e015 is running\n".into(),
-                finished: true,
-            }),
-        },
-    );
-    assert!(app.dashboard.deploy_run.as_ref().unwrap().succeeded());
-    assert_eq!(
-        app.notice.as_ref().unwrap().text,
-        "Release b7d3e015 is deployed"
-    );
-    let effects = tick(&mut app);
-    assert!(
-        requests(&effects)
-            .iter()
-            .any(|r| matches!(r, Request::Host { .. })),
-        "the server is read again"
-    );
-}
-
-#[test]
-fn redeploy_on_an_open_profile_asks_yes_or_no() {
-    let mut app = dashboard_app(false, false);
-    load(&mut app);
-    keys(&mut app, "d");
-    key(&mut app, KeyCode::Enter);
-    let Some(Overlay::Confirm(confirm)) = &app.overlay else {
-        panic!("asks first");
-    };
-    assert_eq!(confirm.confirmation, Confirmation::YesNo);
-    assert!(
-        confirm
-            .lines
-            .iter()
-            .any(|line| line.contains("running already"))
-    );
-    key(&mut app, KeyCode::Char('n'));
-    assert!(app.overlay.is_none());
-    assert!(app.dashboard.deploy_run.is_none());
-}
-
-#[test]
-fn incomplete_releases_cannot_be_deployed() {
-    let mut app = dashboard_app(false, false);
-    load(&mut app);
-    keys(&mut app, "d");
-    key(&mut app, KeyCode::Down);
-    key(&mut app, KeyCode::Enter);
-    assert!(app.overlay.is_none());
-    assert!(app.notice.as_ref().unwrap().text.contains("missing"));
-}
-
-#[test]
-fn a_failed_start_is_logged_and_shown() {
-    let mut app = dashboard_app(false, false);
-    load(&mut app);
-    app.redeploy("b7d3e015".into());
-    let effects = fetched(
-        &mut app,
-        Response::DeployStarted {
-            release: "b7d3e015".into(),
-            result: Err(BackendError::Other("AccessDeniedException: no".into())),
-        },
-    );
-    let [Effect::Record(entry)] = effects.as_slice() else {
-        panic!("logged");
-    };
-    assert_eq!(entry.outcome, "failed: AccessDeniedException: no");
-    assert!(!app.dashboard.is_deploying());
-}
-
-#[test]
-fn switching_the_profile_forgets_the_dashboard() {
-    let mut app = dashboard_app(false, false);
-    load(&mut app);
-    keys(&mut app, "d");
-    key(&mut app, KeyCode::Char('P'));
-    keys(&mut app, "/stag");
-    key(&mut app, KeyCode::Enter);
-    assert!(app.dashboard.server.value.is_none());
-    assert!(matches!(app.view, View::Dashboard));
+    assert_eq!(effects, [check(2, "prod", "eu-west-1")]);
+    assert_eq!(app.views.len(), 2);
+    assert_eq!(top_list(&app).kind, Kind::Ec2Instances);
+    assert!(top_list(&app).items.is_empty());
 }

@@ -1,87 +1,62 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     env,
-    error::Error,
-    fmt::Debug,
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
 use aws_config::{BehaviorVersion, Region, SdkConfig, profile::ProfileFileCredentialsProvider};
-use aws_credential_types::provider::error::CredentialsError;
 use aws_sdk_ssm::{
-    operation::get_command_invocation::GetCommandInvocationError,
-    types::{
-        CommandFilter, CommandFilterKey, CommandInvocationStatus, InstanceInformationStringFilter,
-    },
+    operation::get_command_invocation::GetCommandInvocationError, types::CommandInvocationStatus,
 };
-use aws_sdk_sts::error::{ProvideErrorMetadata, SdkError};
-use aws_smithy_types::{DateTime, error::display::DisplayErrorContext};
 use jiff::{SignedDuration, Timestamp};
 
 use super::{Backend, BackendError, Handover, Identity};
 use crate::{
-    health, host,
-    model::{
-        BackupJob, CommandRun, Deployment, Health, Host, LogLine, Release, Server, StoredObject,
-        Target,
-    },
+    catalog,
+    errors::Errors,
+    host,
+    model::{LogLine, Outcome, Target},
     profiles::{self, Profile, ProfileKind},
-    project::{Deploy, InstanceSelector},
+    resource::{Action, Cell, Details, Item, Kind, Page, Scope, Section, Tone},
+    services::{ec2, s3},
 };
 
-/// How long a command on the server may take before awsdeck gives up waiting.
+/// How long a script on an instance may take before awsdeck gives up waiting.
 const COMMAND_WAIT: Duration = Duration::from_secs(50);
 const COMMAND_POLL: Duration = Duration::from_millis(700);
-/// How many runs of the deploy document the dashboard shows.
-const DEPLOYMENTS: usize = 10;
-const RELEASES: usize = 20;
 
 /// Talks to AWS with the credentials of the user's profiles.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct AwsBackend {
     /// One SDK config per profile and region; it caches the credentials.
     configs: Mutex<HashMap<(String, String), SdkConfig>>,
-    http: reqwest::Client,
-}
-
-impl Default for AwsBackend {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl AwsBackend {
     pub fn new() -> Self {
-        Self {
-            configs: Mutex::default(),
-            http: health::client(),
-        }
+        Self::default()
     }
 
-    async fn sdk_config(&self, profile: &str, region: &str) -> SdkConfig {
-        let key = (profile.to_owned(), region.to_owned());
+    async fn config(&self, target: &Target) -> SdkConfig {
+        let key = (target.profile.clone(), target.region.clone());
         if let Some(config) = self.lock().get(&key) {
             return config.clone();
         }
         let config = aws_config::defaults(BehaviorVersion::latest())
-            .profile_name(profile)
+            .profile_name(&target.profile)
             // explicitly from the profile: the default chain would prefer AWS_ACCESS_KEY_ID & co. over every profile
             .credentials_provider(
                 ProfileFileCredentialsProvider::builder()
-                    .profile_name(profile)
+                    .profile_name(&target.profile)
                     .build(),
             )
-            .region(Region::new(region.to_owned()))
+            .region(Region::new(target.region.clone()))
             .load()
             .await;
         self.lock().insert(key, config.clone());
         config
-    }
-
-    async fn config(&self, target: &Target) -> SdkConfig {
-        self.sdk_config(&target.profile, &target.region).await
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), SdkConfig>> {
@@ -95,31 +70,23 @@ impl AwsBackend {
             .map(|p| p.kind)
     }
 
-    /// Turns an SDK error into what the user can do about it.
-    fn error<E, R>(profile: &str, error: SdkError<E, R>) -> BackendError
-    where
-        E: ProvideErrorMetadata + Error + Send + Sync + 'static,
-        R: Debug + Send + Sync + 'static,
-    {
-        let sso = Self::kind(profile) == Some(ProfileKind::Sso);
-        match error.code() {
-            Some("ExpiredToken" | "ExpiredTokenException") if sso => BackendError::LoginRequired,
-            Some(
-                code @ ("InvalidClientTokenId"
-                | "ExpiredToken"
-                | "ExpiredTokenException"
-                | "UnrecognizedClientException"
-                | "SignatureDoesNotMatch"),
-            ) => BackendError::NoCredentials(format!(
-                "AWS rejects the credentials of this profile ({code}): the access key is invalid, \
-                 deactivated or expired"
-            )),
-            Some(code) => BackendError::Other(format!(
-                "{code}: {}",
-                error.message().unwrap_or("no details")
-            )),
-            None => classify(&error, sso),
+    fn errors(profile: &str) -> Errors {
+        Errors {
+            sso: Self::kind(profile) == Some(ProfileKind::Sso),
         }
+    }
+
+    /// The target for `scope`: S3 buckets have their own region.
+    fn scoped(target: &Target, scope: &Scope) -> Target {
+        target.in_region(catalog::region_of(scope, &target.region))
+    }
+
+    async fn ec2(&self, target: &Target) -> aws_sdk_ec2::Client {
+        aws_sdk_ec2::Client::new(&self.config(target).await)
+    }
+
+    async fn s3(&self, target: &Target) -> aws_sdk_s3::Client {
+        aws_sdk_s3::Client::new(&self.config(target).await)
     }
 
     /// Runs `script` on the instance with `AWS-RunShellScript` and waits for its output.
@@ -130,6 +97,7 @@ impl AwsBackend {
         script: &str,
         comment: &str,
     ) -> Result<String, BackendError> {
+        let errors = Self::errors(&target.profile);
         let ssm = aws_sdk_ssm::Client::new(&self.config(target).await);
         let sent = ssm
             .send_command()
@@ -141,7 +109,7 @@ impl AwsBackend {
             .timeout_seconds(60)
             .send()
             .await
-            .map_err(|error| Self::error(&target.profile, error))?;
+            .map_err(|error| errors.sdk(error))?;
         let command_id = sent
             .command()
             .and_then(|command| command.command_id())
@@ -150,36 +118,101 @@ impl AwsBackend {
         let deadline = Instant::now() + COMMAND_WAIT;
         loop {
             tokio::time::sleep(COMMAND_POLL).await;
-            let run = self.command_run(target, command_id, instance_id).await?;
-            if run.finished {
-                return if run.succeeded() {
-                    Ok(run.output)
-                } else {
-                    let tail: String = run
-                        .output
-                        .lines()
-                        .rev()
-                        .take(3)
-                        .collect::<Vec<_>>()
-                        .join(" / ");
-                    Err(BackendError::Other(format!(
-                        "command on the server: {}: {tail}",
-                        run.status
-                    )))
-                };
+            let output = match ssm
+                .get_command_invocation()
+                .command_id(command_id)
+                .instance_id(instance_id)
+                .send()
+                .await
+            {
+                Ok(output) => output,
+                // right after sending, SSM may not know the invocation yet
+                Err(error)
+                    if matches!(
+                        error.as_service_error(),
+                        Some(GetCommandInvocationError::InvocationDoesNotExist(_))
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(errors.sdk(error)),
+            };
+            match output.status() {
+                Some(CommandInvocationStatus::Success) => {
+                    return Ok(output
+                        .standard_output_content()
+                        .unwrap_or_default()
+                        .to_owned());
+                }
+                Some(
+                    CommandInvocationStatus::Pending
+                    | CommandInvocationStatus::InProgress
+                    | CommandInvocationStatus::Delayed,
+                )
+                | None => {}
+                Some(status) => {
+                    let errors = output.standard_error_content().unwrap_or_default();
+                    let tail: Vec<&str> = errors.lines().rev().take(3).collect();
+                    return Err(BackendError::Other(format!(
+                        "command on the instance: {}: {}",
+                        status.as_str(),
+                        tail.join(" / ")
+                    )));
+                }
             }
             if Instant::now() > deadline {
                 return Err(BackendError::Other(format!(
-                    "the server did not answer within {} s",
+                    "the instance did not answer within {} s",
                     COMMAND_WAIT.as_secs()
                 )));
             }
         }
     }
+
+    async fn containers(&self, target: &Target, scope: &Scope) -> Result<Page, BackendError> {
+        let Scope::Instance(instance) = scope else {
+            return Err(BackendError::Other(
+                "containers belong to an instance".into(),
+            ));
+        };
+        let output = self
+            .run_script(
+                target,
+                instance,
+                host::CONTAINERS_SCRIPT,
+                "awsdeck: containers",
+            )
+            .await?;
+        let containers = host::parse_containers(&output).map_err(BackendError::Other)?;
+        Ok(Page {
+            items: containers.into_iter().map(container_item).collect(),
+            next: None,
+        })
+    }
 }
 
-fn timestamp(time: &DateTime) -> Timestamp {
-    Timestamp::new(time.secs(), time.subsec_nanos() as i32).unwrap_or(Timestamp::UNIX_EPOCH)
+pub(crate) fn container_item(container: host::Container) -> Item {
+    let tone = if !container.is_ok() {
+        Tone::Bad
+    } else if container.health.as_deref() == Some("healthy") {
+        Tone::Good
+    } else {
+        Tone::Normal
+    };
+    let mut item = Item::new(
+        &container.name,
+        &container.name,
+        vec![
+            Cell::text(&container.name),
+            Cell::text(&container.status).tone(tone),
+            Cell::muted(container.cpu.clone().unwrap_or_default()),
+            Cell::muted(container.memory.clone().unwrap_or_default()),
+            Cell::muted(&container.image),
+        ],
+    )
+    .state(container.state.clone());
+    item.raw = Some(container.raw);
+    item
 }
 
 /// Whether `program` is in a folder of `PATH`.
@@ -195,12 +228,15 @@ impl Backend for AwsBackend {
     }
 
     async fn identity(&self, profile: &str, region: &str) -> Result<Identity, BackendError> {
-        let config = self.sdk_config(profile, region).await;
-        let output = aws_sdk_sts::Client::new(&config)
+        let target = Target {
+            profile: profile.to_owned(),
+            region: region.to_owned(),
+        };
+        let output = aws_sdk_sts::Client::new(&self.config(&target).await)
             .get_caller_identity()
             .send()
             .await
-            .map_err(|error| Self::error(profile, error))?;
+            .map_err(|error| Self::errors(profile).sdk(error))?;
         Ok(Identity {
             account: output.account().unwrap_or_default().to_owned(),
             arn: output.arn().unwrap_or_default().to_owned(),
@@ -229,270 +265,139 @@ impl Backend for AwsBackend {
         self.lock().retain(|(name, _), _| name != profile);
     }
 
-    async fn server(
+    async fn list(
         &self,
         target: &Target,
-        selector: &InstanceSelector,
-    ) -> Result<Server, BackendError> {
-        let config = self.config(target).await;
-        let ec2 = aws_sdk_ec2::Client::new(&config);
-        let request = match selector {
-            InstanceSelector::Id(id) => ec2.describe_instances().instance_ids(id),
-            InstanceSelector::Tag { key, value } => ec2.describe_instances().filters(
-                aws_sdk_ec2::types::Filter::builder()
-                    .name(format!("tag:{key}"))
-                    .values(value)
-                    .build(),
-            ),
-        };
-        let output = request
-            .send()
-            .await
-            .map_err(|error| Self::error(&target.profile, error))?;
-        let state = |instance: &aws_sdk_ec2::types::Instance| {
-            instance
-                .state()
-                .and_then(|state| state.name())
-                .map(|name| name.as_str().to_owned())
-                .unwrap_or_default()
-        };
-        // a replaced server stays visible as terminated for a while
-        let instance = output
-            .reservations()
-            .iter()
-            .flat_map(|reservation| reservation.instances())
-            .filter(|instance| state(instance) != "terminated")
-            .max_by_key(|instance| instance.launch_time().map(DateTime::secs))
-            .ok_or_else(|| BackendError::Other(format!("no instance matches {selector}")))?;
-        let instance_id = instance.instance_id().unwrap_or_default().to_owned();
-
-        let ssm = aws_sdk_ssm::Client::new(&config);
-        let filter = InstanceInformationStringFilter::builder()
-            .key("InstanceIds")
-            .values(&instance_id)
-            .build()
-            .map_err(|error| BackendError::Other(error.to_string()))?;
-        let information = ssm
-            .describe_instance_information()
-            .filters(filter)
-            .send()
-            .await
-            .map_err(|error| Self::error(&target.profile, error))?;
-
-        Ok(Server {
-            name: instance
-                .tags()
-                .iter()
-                .find(|tag| tag.key() == Some("Name"))
-                .and_then(|tag| tag.value())
-                .map(ToOwned::to_owned),
-            state: state(instance),
-            instance_type: instance
-                .instance_type()
-                .map(|kind| kind.as_str().to_owned())
-                .unwrap_or_default(),
-            public_ip: instance.public_ip_address().map(ToOwned::to_owned),
-            launched_at: instance.launch_time().map(timestamp),
-            ssm_ping: information
-                .instance_information_list()
-                .first()
-                .and_then(|info| info.ping_status())
-                .map(|ping| ping.as_str().to_owned()),
-            instance_id,
-        })
-    }
-
-    async fn host(
-        &self,
-        target: &Target,
-        instance_id: &str,
-        compose_project: Option<&str>,
-    ) -> Result<Host, BackendError> {
-        let output = self
-            .run_script(target, instance_id, host::STATUS_SCRIPT, "awsdeck: status")
-            .await?;
-        Ok(host::parse_status(&output, compose_project))
-    }
-
-    async fn releases(
-        &self,
-        target: &Target,
-        deploy: &Deploy,
-    ) -> Result<Vec<Release>, BackendError> {
-        let ecr = aws_sdk_ecr::Client::new(&self.config(target).await);
-        let mut tags: HashMap<String, (Timestamp, HashSet<&str>)> = HashMap::new();
-        for repository in &deploy.ecr_repositories {
-            let images = ecr
-                .describe_images()
-                .repository_name(repository)
-                .into_paginator()
-                .items()
-                .send()
-                .try_collect()
-                .await
-                .map_err(|error| Self::error(&target.profile, error))?;
-            for image in images {
-                let pushed_at = image
-                    .image_pushed_at()
-                    .map_or(Timestamp::UNIX_EPOCH, timestamp);
-                for tag in image.image_tags() {
-                    if deploy.ignore_tags.contains(tag) {
-                        continue;
-                    }
-                    let entry = tags
-                        .entry(tag.clone())
-                        .or_insert((pushed_at, HashSet::new()));
-                    entry.0 = entry.0.max(pushed_at);
-                    entry.1.insert(repository);
-                }
+        kind: Kind,
+        scope: &Scope,
+        token: Option<String>,
+    ) -> Result<Page, BackendError> {
+        let target = Self::scoped(target, scope);
+        let errors = Self::errors(&target.profile);
+        match kind {
+            Kind::Ec2Containers => self.containers(&target, scope).await,
+            Kind::Ec2Instances
+            | Kind::Ec2Volumes
+            | Kind::Ec2Addresses
+            | Kind::Ec2SecurityGroups
+            | Kind::Ec2SecurityGroupRules => {
+                ec2::list(&self.ec2(&target).await, kind, scope, token, &errors).await
             }
+            Kind::S3Buckets => s3::buckets(&self.s3(&target).await, token, &errors).await,
+            Kind::S3Objects => s3::objects(&self.s3(&target).await, scope, token, &errors).await,
+            Kind::S3Versions => s3::versions(&self.s3(&target).await, scope, token, &errors).await,
         }
-        let mut releases: Vec<Release> = tags
-            .into_iter()
-            .map(|(tag, (pushed_at, repositories))| Release {
-                complete: repositories.len() == deploy.ecr_repositories.len(),
-                repositories: repositories.len(),
-                pushed_at,
-                tag,
-            })
-            .collect();
-        releases.sort_by_key(|release| std::cmp::Reverse(release.pushed_at));
-        releases.truncate(RELEASES);
-        Ok(releases)
     }
 
-    async fn deployments(
+    async fn describe(
         &self,
         target: &Target,
-        deploy: &Deploy,
-    ) -> Result<Vec<Deployment>, BackendError> {
-        let ssm = aws_sdk_ssm::Client::new(&self.config(target).await);
-        let filter = CommandFilter::builder()
-            .key(CommandFilterKey::DocumentName)
-            .value(&deploy.ssm_document)
-            .build()
-            .map_err(|error| BackendError::Other(error.to_string()))?;
-        // the pages are not sorted by time, so all of them are needed
-        let mut invocations = ssm
-            .list_command_invocations()
-            .filters(filter)
-            .into_paginator()
-            .items()
-            .send()
-            .try_collect()
-            .await
-            .map_err(|error| Self::error(&target.profile, error))?;
-        invocations.sort_by_key(|invocation| {
-            std::cmp::Reverse(invocation.requested_date_time().map(DateTime::secs))
-        });
-        invocations.truncate(DEPLOYMENTS);
-
-        let mut deployments = Vec::with_capacity(invocations.len());
-        for invocation in invocations {
-            let command_id = invocation.command_id().unwrap_or_default().to_owned();
-            // the parameters are only part of the command, not of its invocations
-            let release = ssm
-                .list_commands()
-                .command_id(&command_id)
-                .send()
-                .await
-                .ok()
-                .and_then(|output| {
-                    output
-                        .commands()
-                        .first()?
-                        .parameters()?
-                        .get(&deploy.parameter)?
-                        .first()
-                        .cloned()
-                });
-            deployments.push(Deployment {
-                requested_at: invocation
-                    .requested_date_time()
-                    .map_or(Timestamp::UNIX_EPOCH, timestamp),
-                status: invocation
-                    .status()
-                    .map(|status| status.as_str().to_owned())
-                    .unwrap_or_default(),
-                comment: invocation
-                    .comment()
-                    .filter(|c| !c.is_empty())
-                    .map(ToOwned::to_owned),
-                release,
-                command_id,
-            });
-        }
-        Ok(deployments)
-    }
-
-    async fn newest_object(
-        &self,
-        target: &Target,
-        bucket: &str,
-        prefix: &str,
-    ) -> Result<Option<StoredObject>, BackendError> {
-        let s3 = aws_sdk_s3::Client::new(&self.config(target).await);
-        let mut pages = s3
-            .list_objects_v2()
-            .bucket(bucket)
-            .prefix(prefix)
-            .into_paginator()
-            .send();
-        let mut newest: Option<StoredObject> = None;
-        while let Some(page) = pages.next().await {
-            let page = page.map_err(|error| Self::error(&target.profile, error))?;
-            for object in page.contents() {
-                let last_modified = object
-                    .last_modified()
-                    .map_or(Timestamp::UNIX_EPOCH, timestamp);
-                if newest
-                    .as_ref()
-                    .is_none_or(|n| last_modified > n.last_modified)
-                {
-                    newest = Some(StoredObject {
-                        key: object.key().unwrap_or_default().to_owned(),
-                        last_modified,
-                        size: object.size().unwrap_or_default().max(0) as u64,
-                    });
-                }
+        kind: Kind,
+        scope: &Scope,
+        item: &Item,
+    ) -> Result<Details, BackendError> {
+        let target = Self::scoped(target, scope);
+        let errors = Self::errors(&target.profile);
+        match kind {
+            Kind::Ec2Containers => Ok(Details {
+                sections: vec![Section {
+                    title: "Container".into(),
+                    fields: catalog::info(kind)
+                        .columns
+                        .iter()
+                        .zip(&item.cells)
+                        .map(|(column, cell)| (column.title.to_lowercase(), cell.text.clone()))
+                        .filter(|(_, value)| !value.is_empty())
+                        .collect(),
+                }],
+            }),
+            Kind::S3Buckets | Kind::S3Objects | Kind::S3Versions => {
+                s3::describe(&self.s3(&target).await, kind, scope, item, &errors).await
             }
+            _ => ec2::describe(&self.ec2(&target).await, kind, item, &errors).await,
         }
-        Ok(newest)
     }
 
-    async fn backup_jobs(
+    async fn raw(
         &self,
         target: &Target,
-        vault: &str,
-    ) -> Result<Vec<BackupJob>, BackendError> {
-        let backup = aws_sdk_backup::Client::new(&self.config(target).await);
-        let since = Timestamp::now() - SignedDuration::from_hours(72);
-        let output = backup
-            .list_backup_jobs()
-            .by_backup_vault_name(vault)
-            .by_created_after(DateTime::from_secs(since.as_second()))
-            .send()
+        kind: Kind,
+        scope: &Scope,
+        item: &Item,
+    ) -> Result<String, BackendError> {
+        if let Some(raw) = &item.raw {
+            let value: serde_json::Value = serde_json::from_str(raw)
+                .map_err(|error| BackendError::Other(error.to_string()))?;
+            return serde_json::to_string_pretty(&value)
+                .map_err(|error| BackendError::Other(error.to_string()));
+        }
+        let target = Self::scoped(target, scope);
+        let args = catalog::raw_command(kind, scope, item)
+            .ok_or_else(|| BackendError::Other("there is no raw JSON for this".into()))?;
+        let output = tokio::process::Command::new("aws")
+            .args(&args)
+            .args([
+                "--profile",
+                &target.profile,
+                "--region",
+                &target.region,
+                "--output",
+                "json",
+            ])
+            .env("AWS_PAGER", "")
+            .output()
             .await
-            .map_err(|error| Self::error(&target.profile, error))?;
-        let mut jobs: Vec<BackupJob> = output
-            .backup_jobs()
-            .iter()
-            .map(|job| BackupJob {
-                state: job
-                    .state()
-                    .map(|s| s.as_str().to_owned())
-                    .unwrap_or_default(),
-                created_at: job.creation_date().map_or(Timestamp::UNIX_EPOCH, timestamp),
-                completed_at: job.completion_date().map(timestamp),
-                resource_type: job.resource_type().map(ToOwned::to_owned),
-            })
-            .collect();
-        jobs.sort_by_key(|job| std::cmp::Reverse(job.created_at));
-        Ok(jobs)
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => BackendError::Other(
+                    "the raw JSON needs the AWS CLI v2: brew install awscli".into(),
+                ),
+                _ => BackendError::Other(format!("cannot run aws: {error}")),
+            })?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            Err(BackendError::Other(
+                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            ))
+        }
     }
 
-    async fn health(&self, url: &str, expect: Option<&str>) -> Health {
-        health::check(&self.http, url, expect).await
+    async fn act(
+        &self,
+        target: &Target,
+        kind: Kind,
+        scope: &Scope,
+        item: &Item,
+        action: Action,
+        inputs: &[String],
+    ) -> Result<Outcome, BackendError> {
+        let target = Self::scoped(target, scope);
+        let errors = Self::errors(&target.profile);
+        match kind {
+            Kind::S3Buckets | Kind::S3Objects | Kind::S3Versions => {
+                s3::act(
+                    &self.s3(&target).await,
+                    kind,
+                    scope,
+                    item,
+                    action,
+                    inputs,
+                    &errors,
+                )
+                .await
+            }
+            _ => ec2::act(
+                &self.ec2(&target).await,
+                kind,
+                scope,
+                item,
+                action,
+                inputs,
+                &errors,
+            )
+            .await
+            .map(Outcome::message),
+        }
     }
 
     async fn logs(
@@ -512,85 +417,6 @@ impl Backend for AwsBackend {
             .run_script(target, instance_id, &script, "awsdeck: logs")
             .await?;
         Ok(host::parse_logs(&output))
-    }
-
-    async fn start_deploy(
-        &self,
-        target: &Target,
-        instance_id: &str,
-        deploy: &Deploy,
-        release: &str,
-    ) -> Result<String, BackendError> {
-        let ssm = aws_sdk_ssm::Client::new(&self.config(target).await);
-        let output = ssm
-            .send_command()
-            .document_name(&deploy.ssm_document)
-            .instance_ids(instance_id)
-            .parameters(&deploy.parameter, vec![release.to_owned()])
-            .comment("awsdeck redeploy")
-            .send()
-            .await
-            .map_err(|error| Self::error(&target.profile, error))?;
-        output
-            .command()
-            .and_then(|command| command.command_id())
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| BackendError::Other("SSM returned no command ID".into()))
-    }
-
-    async fn command_run(
-        &self,
-        target: &Target,
-        command_id: &str,
-        instance_id: &str,
-    ) -> Result<CommandRun, BackendError> {
-        let ssm = aws_sdk_ssm::Client::new(&self.config(target).await);
-        let output = match ssm
-            .get_command_invocation()
-            .command_id(command_id)
-            .instance_id(instance_id)
-            .send()
-            .await
-        {
-            Ok(output) => output,
-            // right after sending, SSM may not know the invocation yet
-            Err(error)
-                if matches!(
-                    error.as_service_error(),
-                    Some(GetCommandInvocationError::InvocationDoesNotExist(_))
-                ) =>
-            {
-                return Ok(CommandRun {
-                    status: "Pending".into(),
-                    output: String::new(),
-                    finished: false,
-                });
-            }
-            Err(error) => return Err(Self::error(&target.profile, error)),
-        };
-        let status = output
-            .status()
-            .cloned()
-            .unwrap_or(CommandInvocationStatus::Pending);
-        let mut text = output
-            .standard_output_content()
-            .unwrap_or_default()
-            .to_owned();
-        let errors = output.standard_error_content().unwrap_or_default();
-        if !errors.trim().is_empty() {
-            text.push_str(errors);
-        }
-        Ok(CommandRun {
-            finished: !matches!(
-                status,
-                CommandInvocationStatus::Pending
-                    | CommandInvocationStatus::InProgress
-                    | CommandInvocationStatus::Delayed
-                    | CommandInvocationStatus::Cancelling
-            ),
-            status: status.as_str().to_owned(),
-            output: text,
-        })
     }
 
     fn shell(&self, target: &Target, instance_id: &str, command: Option<&str>) -> Handover {
@@ -627,66 +453,9 @@ impl Backend for AwsBackend {
     }
 }
 
-/// Turns an SDK error without an AWS error code into what the user can do about it.
-fn classify(error: &(dyn Error + 'static), sso: bool) -> BackendError {
-    let message = DisplayErrorContext(error).to_string();
-    let mut current = Some(error);
-    while let Some(error) = current {
-        if let Some(credentials) = error.downcast_ref::<CredentialsError>() {
-            return match credentials {
-                CredentialsError::ProviderTimedOut(_) => BackendError::Other(message),
-                CredentialsError::InvalidConfiguration(_) => BackendError::NoCredentials(message),
-                _ if sso => BackendError::LoginRequired,
-                _ => BackendError::NoCredentials(message),
-            };
-        }
-        current = error.source();
-    }
-    BackendError::Other(message)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[derive(Debug, thiserror::Error)]
-    #[error("dispatch failure")]
-    struct Wrapper(#[source] CredentialsError);
-
-    #[test]
-    fn expired_sso_needs_a_login() {
-        let error = Wrapper(CredentialsError::provider_error(
-            "the SSO token has expired",
-        ));
-        assert_eq!(classify(&error, true), BackendError::LoginRequired);
-    }
-
-    #[test]
-    fn missing_keys_are_no_login_problem() {
-        let error = Wrapper(CredentialsError::not_loaded("no keys"));
-        assert!(matches!(
-            classify(&error, false),
-            BackendError::NoCredentials(_)
-        ));
-    }
-
-    #[test]
-    fn broken_profile_is_reported_even_for_sso() {
-        let error = Wrapper(CredentialsError::invalid_configuration(
-            "missing sso_region",
-        ));
-        assert!(
-            matches!(classify(&error, true), BackendError::NoCredentials(m) if m.contains("sso_region"))
-        );
-    }
-
-    #[test]
-    fn other_errors_keep_their_message() {
-        let error = std::io::Error::other("connection refused");
-        assert!(
-            matches!(classify(&error, true), BackendError::Other(m) if m.starts_with("connection refused"))
-        );
-    }
 
     #[test]
     fn shell_runs_the_command_through_session_manager() {
@@ -695,14 +464,35 @@ mod tests {
             profile: "p".into(),
             region: "eu-central-1".into(),
         };
-        match backend.shell(&target, "i-1", Some("sudo -iu ec2-user")) {
+        match backend.shell(&target, "i-1", Some("sudo docker exec -it web sh")) {
             Handover::Run { program, args } => {
                 assert_eq!(program, "aws");
-                assert_eq!(args.last().unwrap(), r#"{"command":["sudo -iu ec2-user"]}"#);
+                assert_eq!(
+                    args.last().unwrap(),
+                    r#"{"command":["sudo docker exec -it web sh"]}"#
+                );
                 assert!(args.windows(2).any(|pair| pair == ["--target", "i-1"]));
             }
             Handover::Unsupported(reason) => assert!(reason.contains("Session Manager plugin")),
             Handover::Done => panic!("a shell always needs the terminal"),
         }
+    }
+
+    #[test]
+    fn buckets_are_asked_in_their_region() {
+        let target = Target {
+            profile: "p".into(),
+            region: "eu-central-1".into(),
+        };
+        let scope = Scope::Folder {
+            bucket: "b".into(),
+            region: "us-east-1".into(),
+            prefix: String::new(),
+        };
+        assert_eq!(AwsBackend::scoped(&target, &scope).region, "us-east-1");
+        assert_eq!(
+            AwsBackend::scoped(&target, &Scope::Region).region,
+            "eu-central-1"
+        );
     }
 }

@@ -1,0 +1,22 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: draw(&mut connected())
+---
+" awsdeck  profile acme-prod  region eu-central-1  account 1111-2222-3333                              PROTECTED   DEMO  "
+" Services                                                                                                               "
+"╭ Services ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮"
+"│ SERVICE    RESOURCES           COUNT       COMMAND                                                                   │"
+"│ EC2        Instances           4           :ec2                                                                      │"
+"│ EC2        Volumes             5           :volumes                                                                  │"
+"│ EC2        Elastic IPs         2           :eip                                                                      │"
+"│ EC2        Security Groups     3           :sg                                                                       │"
+"│ S3         Buckets             3           :s3                                                                       │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"│                                                                                                                      │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+" Type : to jump to a list from anywhere, e.g. :ec2 or :s3. More services come with the next versions.                   "
+"                                                                                                                        "
+" enter open  : jump  P profile  R region  ? help  q quit                                                                "
