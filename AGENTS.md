@@ -27,15 +27,16 @@ README with a GIF (vhs and `--demo`), Homebrew tap `lindritP/tap`, crates.io.
 ## Safety with the owner's AWS account
 
 - The profiles are in `~/.aws/config`. **All of them reach the production account** (an EC2 server with Docker
-  Compose, S3 buckets with customer data). Use `readonly` for reading. `fliesen`, `iamadmin` and `poweruser` are
-  protected in `~/.config/awsdeck/config.toml`.
+  Compose, S3 buckets with customer data). Use `readonly` for reading; the others are listed as protected in
+  `~/.config/awsdeck/config.toml`.
 - **Never run an action that changes something in the real account** (stop, delete, upload, invoke, put parameter,
   run document, …) without the owner's explicit consent. Test changes with `--demo` and unit tests.
 - Commands on the production server through SSM only read (`docker ps`, `docker logs`).
 - Live Tail is billed per minute: keep tests short.
-- **No real data in the public repo:** no account IDs, IPs, bucket or instance names, e-mail addresses. Tests and
-  the demo use `111122223333`, `203.0.113.x` and made-up names. Before committing:
-  `grep -rn "997752\|fliesen\|63\.182" --include=*.rs --include=*.snap --include=*.md .` must find nothing.
+- **No real data in the public repo:** no account IDs, IPs, bucket, instance or profile names, e-mail addresses.
+  Tests and the demo use `111122223333`, `203.0.113.x` and made-up names. Before committing, search the diff for the
+  account ID (`aws sts get-caller-identity --profile readonly`), the server's public IP and the bucket names
+  (`aws s3api list-buckets --profile readonly`); none may appear.
 
 ## Build and test
 
