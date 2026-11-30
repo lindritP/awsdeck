@@ -1682,6 +1682,12 @@ impl Backend for DemoBackend {
     ) -> Result<Details, BackendError> {
         self.wait().await;
         let mut sections = cell_details(kind, item).sections;
+        if matches!(kind, Kind::IamPolicies | Kind::IamAttachedPolicies) {
+            sections.push(Section {
+                title: "Document".into(),
+                fields: vec![("Statement".into(), demo_policy())],
+            });
+        }
         if matches!(
             kind,
             Kind::Ec2Instances | Kind::S3Buckets | Kind::RdsInstances
@@ -1774,21 +1780,7 @@ impl Backend for DemoBackend {
             }
             (_, Action::ShowDocument) => Outcome {
                 message: format!("Document of {}", item.name),
-                output: Some((
-                    format!("Policy · {}", item.name),
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "Version": "2012-10-17",
-                        "Statement": [{
-                            "Effect": "Allow",
-                            "Action": ["s3:GetObject", "s3:ListBucket"],
-                            "Resource": [
-                                "arn:aws:s3:::acme-shop-assets",
-                                "arn:aws:s3:::acme-shop-assets/*"
-                            ]
-                        }]
-                    }))
-                    .unwrap_or_default(),
-                )),
+                output: Some((format!("Policy · {}", item.name), demo_policy())),
                 ..Outcome::default()
             },
             (_, Action::PresignedUrl) => {
@@ -1974,6 +1966,31 @@ fn log_text(source: &str, index: u64) -> String {
         },
         _ => format!("INFO  GET {path} -> 200 ({millis} ms)"),
     }
+}
+
+/// A made-up policy document, pretty JSON as the AWS backend gives it.
+fn demo_policy() -> String {
+    serde_json::to_string_pretty(&serde_json::json!({
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "ReadAssets",
+                "Effect": "Allow",
+                "Action": ["s3:GetObject", "s3:ListBucket"],
+                "Resource": [
+                    "arn:aws:s3:::acme-shop-assets",
+                    "arn:aws:s3:::acme-shop-assets/*"
+                ]
+            },
+            {
+                "Sid": "NeverDelete",
+                "Effect": "Deny",
+                "Action": "s3:DeleteObject",
+                "Resource": "arn:aws:s3:::acme-shop-assets/invoices/*"
+            }
+        ]
+    }))
+    .unwrap_or_default()
 }
 
 /// The made-up value of a parameter.

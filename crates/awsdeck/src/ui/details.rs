@@ -8,11 +8,8 @@ use ratatui::{
     widgets::{Block, BorderType, Padding, Paragraph},
 };
 
-use super::{SPINNER, wrap};
-use crate::{
-    app::{App, DetailsView},
-    theme::Theme,
-};
+use super::{SPINNER, text, wrap};
+use crate::app::{App, DetailsView};
 
 pub(super) fn render(app: &mut App, details: &mut DetailsView, frame: &mut Frame, area: Rect) {
     let theme = app.theme;
@@ -56,7 +53,12 @@ pub(super) fn render(app: &mut App, details: &mut DetailsView, frame: &mut Frame
                 .into_iter()
                 .map(|line| Line::from(Span::styled(line, Style::new().fg(theme.danger))))
                 .collect(),
-            Some(Ok(json)) => json.lines().map(|line| highlight(&theme, line)).collect(),
+            Some(Ok(json)) => text::lines(
+                &theme,
+                json,
+                usize::from(inner.width),
+                Style::new().fg(theme.text),
+            ),
         }
     } else {
         match (&details.details, &details.error) {
@@ -90,19 +92,16 @@ pub(super) fn render(app: &mut App, details: &mut DetailsView, frame: &mut Frame
                         + 2;
                     let value_width = usize::from(inner.width).saturating_sub(label_width).max(10);
                     for (label, value) in &section.fields {
-                        for (index, part) in value
-                            .lines()
-                            .flat_map(|line| wrap(line, value_width))
-                            .enumerate()
-                        {
+                        let parts =
+                            text::lines(&theme, value, value_width, Style::new().fg(theme.text));
+                        for (index, part) in parts.into_iter().enumerate() {
                             let label = if index == 0 { label.as_str() } else { "" };
-                            lines.push(Line::from(vec![
-                                Span::styled(
-                                    format!("{label:<label_width$}"),
-                                    Style::new().fg(theme.muted),
-                                ),
-                                Span::styled(part, Style::new().fg(theme.text)),
-                            ]));
+                            let mut spans = vec![Span::styled(
+                                format!("{label:<label_width$}"),
+                                Style::new().fg(theme.muted),
+                            )];
+                            spans.extend(part.spans);
+                            lines.push(Line::from(spans));
                         }
                     }
                 }
@@ -113,60 +112,4 @@ pub(super) fn render(app: &mut App, details: &mut DetailsView, frame: &mut Frame
     let max_scroll = (lines.len() as u16).saturating_sub(inner.height);
     details.scroll = details.scroll.min(max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((details.scroll, 0)), inner);
-}
-
-/// Colours one line of pretty-printed JSON: keys, strings, and everything else.
-fn highlight(theme: &Theme, line: &str) -> Line<'static> {
-    let indent = line.len() - line.trim_start().len();
-    let rest = line.trim_start();
-    let mut spans = vec![Span::raw(line[..indent].to_owned())];
-    let value = if rest.starts_with('"')
-        && let Some(end) = rest[1..].find("\":").map(|end| end + 2)
-    {
-        spans.push(Span::styled(
-            rest[..end].to_owned(),
-            Style::new().fg(theme.accent),
-        ));
-        spans.push(Span::styled(":".to_owned(), Style::new().fg(theme.muted)));
-        &rest[end + 1..]
-    } else {
-        rest
-    };
-    let trimmed = value.trim_start().trim_end_matches(',');
-    let color = if trimmed.starts_with('"') {
-        theme.success
-    } else if matches!(trimmed, "{" | "}" | "[" | "]" | "{}" | "[]" | "") {
-        theme.muted
-    } else {
-        theme.warning
-    };
-    spans.push(Span::styled(value.to_owned(), Style::new().fg(color)));
-    Line::from(spans)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn texts(line: &Line) -> Vec<String> {
-        line.spans
-            .iter()
-            .map(|span| span.content.to_string())
-            .collect()
-    }
-
-    #[test]
-    fn json_lines_are_split_into_key_and_value() {
-        let theme = crate::theme::TERMINAL;
-        assert_eq!(
-            texts(&highlight(&theme, r#"    "InstanceId": "i-0abc","#)),
-            ["    ", r#""InstanceId""#, ":", r#" "i-0abc","#]
-        );
-        assert_eq!(texts(&highlight(&theme, "  ]")), ["  ", "]"]);
-        assert_eq!(
-            texts(&highlight(&theme, r#""a:b": 3"#)),
-            ["", r#""a:b""#, ":", " 3"],
-            "a colon inside the key"
-        );
-    }
 }

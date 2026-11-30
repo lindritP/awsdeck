@@ -492,6 +492,37 @@ fn iam_policies_of_a_role() {
 }
 
 #[test]
+fn policy_document_keeps_its_indentation() {
+    let mut app = list("policies");
+    key(&mut app, KeyCode::Char('d'));
+    let view = app.view().id();
+    let crate::app::View::Details(details) = app.view() else {
+        panic!("details");
+    };
+    let (kind, scope, item) = (details.kind, details.scope.clone(), details.item.clone());
+    let target = awsdeck_core::model::Target {
+        profile: "acme-prod".into(),
+        region: "eu-central-1".into(),
+    };
+    let described = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            use awsdeck_core::backend::Backend;
+            awsdeck_core::backend::DemoBackend::fixed(now())
+                .describe(&target, kind, &scope, &item)
+                .await
+        });
+    app.update(Msg::Fetched {
+        generation: 1,
+        view,
+        response: Box::new(Response::Describe(described)),
+    });
+    insta::assert_snapshot!(draw_sized(&mut app, 100, 34));
+}
+
+#[test]
 fn rds_databases() {
     insta::assert_snapshot!(draw(&mut list("rds")));
 }

@@ -5,6 +5,7 @@ mod format;
 mod list;
 mod logs;
 mod services;
+mod text;
 
 use awsdeck_core::{catalog, guard::Confirmation, regions};
 use ratatui::{
@@ -862,12 +863,12 @@ fn render_output(app: &mut App, output: &mut Output, frame: &mut Frame, area: Re
         )
         .padding(Padding::new(2, 2, 1, 0));
     let inner = block.inner(popup);
-    let lines: Vec<Line> = output
-        .text
-        .lines()
-        .flat_map(|line| wrap_indented(&line.replace('\t', "    "), usize::from(inner.width)))
-        .map(|line| Line::from(Span::styled(line, Style::new().fg(theme.text))))
-        .collect();
+    let lines = text::lines(
+        &theme,
+        &output.text,
+        usize::from(inner.width),
+        Style::new().fg(theme.text),
+    );
     output.scroll = output
         .scroll
         .min((lines.len() as u16).saturating_sub(inner.height));
@@ -890,7 +891,7 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
     area
 }
 
-/// Like [`wrap`], but keeps the indentation of `text` on every line, e.g. for JSON or stack traces.
+/// Like [`wrap`], but keeps the indentation of `text` on every line, e.g. for stack traces in logs.
 fn wrap_indented(text: &str, width: usize) -> Vec<String> {
     let body = text.trim_start();
     let indent = &text[..text.len() - body.len()];

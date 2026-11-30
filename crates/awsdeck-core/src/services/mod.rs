@@ -117,13 +117,13 @@ pub fn cell_details(
         .iter()
         .zip(&item.cells)
         .map(|(column, cell)| {
-            let mut label = if column.title.is_empty() {
-                "Status".to_owned()
-            } else {
-                column.title.to_lowercase()
+            let value = match &cell.sort {
+                crate::resource::SortValue::Time(at) => {
+                    at.strftime("%Y-%m-%d %H:%M UTC").to_string()
+                }
+                _ => cell.text.clone(),
             };
-            label[..1].make_ascii_uppercase();
-            (label, cell.text.clone())
+            (label(column.title), value)
         })
         .filter(|(_, value)| !value.is_empty())
         .collect();
@@ -133,6 +133,33 @@ pub fn cell_details(
             fields,
         }],
     }
+}
+
+/// A column title as a label: `PUBLIC IP` → `Public IP`, an empty one → `Status`.
+fn label(title: &str) -> String {
+    const ACRONYMS: [&str; 9] = ["ID", "ARN", "IP", "TTL", "URI", "CPU", "VPC", "KMS", "SSO"];
+    if title.is_empty() {
+        return "Status".into();
+    }
+    title
+        .split(' ')
+        .enumerate()
+        .map(|(index, word)| {
+            if ACRONYMS.contains(&word) {
+                word.to_owned()
+            } else if index == 0 {
+                let lower = word.to_lowercase();
+                let mut chars = lower.chars();
+                chars
+                    .next()
+                    .map(|first| first.to_uppercase().chain(chars).collect())
+                    .unwrap_or_default()
+            } else {
+                word.to_lowercase()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub(crate) fn input<'a>(
@@ -186,6 +213,14 @@ mod tests {
         assert_eq!(url_decode("100%"), "100%");
         assert_eq!(pretty_json("{\"a\":1}"), "{\n  \"a\": 1\n}");
         assert_eq!(pretty_json("not json"), "not json");
+    }
+
+    #[test]
+    fn labels_keep_acronyms() {
+        assert_eq!(label("PUBLIC IP"), "Public IP");
+        assert_eq!(label("ARN"), "ARN");
+        assert_eq!(label("LAST USED"), "Last used");
+        assert_eq!(label(""), "Status");
     }
 
     #[test]
