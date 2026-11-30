@@ -1,17 +1,17 @@
 [workspace]
 resolver = "3"
-members = ["crates/awsdeck", "crates/awsdeck-core"]
+members = ["crates/cloudeck", "crates/cloudeck-core"]
 
 [workspace.package]
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/lindritP/awsdeck"
+repository = "https://github.com/lindritP/cloudeck"
 authors = ["Lindrit Prekaj"]
 
 [workspace.dependencies]
-awsdeck-core = { path = "crates/awsdeck-core", version = "0.0.1" }
+cloudeck-core = { path = "crates/cloudeck-core", version = "0.0.1" }
 async-trait = "0.1"
 aws-config = { version = "1.13", features = ["behavior-version-latest"] }
 aws-credential-types = "1.3"

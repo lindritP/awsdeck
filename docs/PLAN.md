@@ -1,7 +1,7 @@
 # Plan
 
-Re-planned on 2026-11-30: awsdeck is a general resource browser in the style of k9s. The project dashboard of v0.2
-(and `.awsdeck.toml`) is gone; its building blocks live on as actions on resources.
+Re-planned on 2026-11-30: cloudeck is a general resource browser in the style of k9s. The project dashboard of v0.2
+(and `.cloudeck.toml`) is gone; its building blocks live on as actions on resources.
 
 ## Requirements
 
@@ -38,12 +38,12 @@ Re-planned on 2026-11-30: awsdeck is a general resource browser in the style of 
 ## Architecture
 
 ```
-crates/awsdeck-core/     no terminal: settings, profiles, AWS access, the resource catalogue
+crates/cloudeck-core/     no terminal: settings, profiles, AWS access, the resource catalogue
   resource.rs            what every list shows: items with cells, details, actions, where Enter leads
   catalog.rs             the kinds of resources: names, aliases, columns
   services/              one module per AWS service: SDK calls → items, details, actions
   backend/               trait Backend → AwsBackend | DemoBackend (made-up data for --demo and tests)
-crates/awsdeck/          the TUI
+crates/cloudeck/          the TUI
   app/                   state machine: message in, effects out; a stack of views
   ui/                    drawing
 ```
@@ -65,12 +65,12 @@ crates/awsdeck/          the TUI
 | 0.4 | Lambda, CloudWatch Logs (events, filter patterns, Live Tail), ECR, SSM (parameters, documents, Run Command history) | done |
 | 0.5 | IAM, RDS, ECS, Route 53, AWS Backup, Cost Explorer | done |
 | 0.6 | Tag views with costs per tag, compare, polish and speed | done; nothing was measured slow, so speed waits for a case |
-| 1.0 | README with GIF, Homebrew, crates.io | `brew install lindritP/tap/awsdeck` works |
+| 1.0 | README with GIF, Homebrew, crates.io | `brew install lindritP/tap/cloudeck` works |
 
 ## Decisions of 0.5
 
 - **Cost Explorer** lists are marked `paid` in the catalogue: the start page shows "on request" instead of counting
-  them, they never reload on their own, and their answers are kept on disk (`~/.cache/awsdeck/costs/`, one file per
+  them, they never reload on their own, and their answers are kept on disk (`~/.cache/cloudeck/costs/`, one file per
   profile, list and month) for 6 hours. `r` on a cost list asks again. There is no raw JSON for costs, since every
   `J` would cost a cent. Lists: by month (the last twelve) → by service of that month; by service (the current month
   and the one before); by tag (the active cost allocation tags) → by tag value. Amounts are unblended costs.
@@ -93,7 +93,7 @@ crates/awsdeck/          the TUI
 
 - **Tags** come from the Resource Groups Tagging API (free): `:tag` → keys → values → resources, or straight
   `:tag Key=value`. A resource leads to its own list, filtered to its ID (`tags::locate` maps ARNs to kinds);
-  resources awsdeck has no list for (AMIs, snapshots, VPCs, …) are shown but lead nowhere. Global resources (IAM,
+  resources cloudeck has no list for (AMIs, snapshots, VPCs, …) are shown but lead nowhere. Global resources (IAM,
   Route 53) are found only in us-east-1, as the API works per region.
 - **Costs per tag**: `$` on a tag key opens the costs per value, on a value (or the resources of a value) the costs
   per service of that value in the current month, with the month before. Both are Cost Explorer lists, so paid and
@@ -109,7 +109,17 @@ crates/awsdeck/          the TUI
   the start page reads anyway to count. `enter` opens that list at once with this page and reads it again. The side
   bar stays beside every view (the list open from it marked, a click opens another); `b` switches that off and on,
   for lists that need the width. Below 90 columns it is only on the start page and takes its whole width. The header is a bar (red for a protected profile);
-  while the credentials are checked a welcome screen shows where awsdeck connects to.
+  while the credentials are checked a welcome screen shows where cloudeck connects to.
+
+## Name and logo
+
+- **Renamed from awsdeck to cloudeck** (decided with the owner after 0.6): crates `cloudeck` and `cloudeck-core`,
+  the binary, the settings in `~/.config/cloudeck/`, the environment variables `CLOUDECK_CONFIG` and
+  `CLOUDECK_READ_ONLY`, the GitHub repository `lindritP/cloudeck`. Both crate names were free on crates.io.
+- **Logo**: big block letters with a shadow (`crates/cloudeck/src/logo.rs`), `clou` in the text colour and `deck` in
+  the accent, the `d` belonging to `deck`. It is on the welcome screen, at the top of the help (which scrolls now)
+  and in `cloudeck --version`; narrower than 66 columns a two-line version takes its place. The README shows it as
+  SVG (`docs/logo-dark.svg`, `docs/logo-light.svg`), drawn from the same letters.
 
 ## Testing
 

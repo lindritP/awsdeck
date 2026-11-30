@@ -1,0 +1,22 @@
+---
+source: crates/cloudeck/src/ui/tests.rs
+expression: "draw(&mut list(\"commands\"))"
+---
+" ◆ cloudeck   acme-prod  ·  eu-central-1 Frankfurt  ·  1111-2222-3333                                 PROTECTED   DEMO  "
+" Services › SSM Run Command                                                                                             "
+"╭ Services ──────────────────────╮╭ SSM Run Command 4 ─────────────────────────────────────────────────────────────────╮"
+"│   EC2 Volumes                5 ││ REQUESTED     DOCUMENT                           INSTANCE              STATUS      │"
+"│   RDS Databases              2 ││ 2 days ago    acme-shop-deploy                   i-0a1b2c3d4e5f60001   Success     │"
+"│   Backup Vaults              2 ││ 2 h ago       AWS-RunShellScript                 i-0a1b2c3d4e5f60001   Success     │"
+"│   Backup Jobs                4 ││ 26 h ago      AWS-RunShellScript                 i-0a1b2c3d4e5f60001   Failed      │"
+"│ NETWORK                        ││ 5 days ago    acme-shop-deploy                   i-0a1b2c3d4e5f60001   Success     │"
+"│   EC2 Security Groups        3 ││                                                                                    │"
+"│   EC2 Elastic IPs            2 ││                                                                                    │"
+"│   Route 53 Hosted Zones      2 ││                                                                                    │"
+"│ OPERATIONS                     ││                                                                                    │"
+"│   CloudWatch Log Groups      4 ││                                                                                    │"
+"│   SSM Parameters             4 ││                                                                                    │"
+"│   SSM Documents              2 ││                                                                                    │"
+"│ › SSM Run Command            4 ││                                                                                    │"
+"╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────╯"
+" d details  a actions  space mark  / filter  o sort  esc back                                                           "

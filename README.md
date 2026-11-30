@@ -1,4 +1,9 @@
-# awsdeck
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img alt="cloudeck" src="docs/logo-light.svg" width="600">
+  </picture>
+</p>
 
 A terminal UI for AWS in the style of [k9s](https://k9scli.io): browse the resources of any account, drill down into
 them, see their details and AWS's own JSON, and act on them, with safeguards for production.
@@ -22,7 +27,7 @@ cargo run -- ec2           # straight to a list, e.g. ec2, s3, lambda, logs, iam
 cargo run -- -p prod -r eu-west-1 --read-only
 ```
 
-awsdeck reads with the AWS SDK. For a few things it calls the
+cloudeck reads with the AWS SDK. For a few things it calls the
 [AWS CLI v2](https://aws.amazon.com/cli/): logging in to SSO profiles (`aws sso login`), the raw JSON of a resource,
 and shells (`aws ssm start-session` and `aws ecs execute-command`, which also need the
 [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)).
@@ -90,25 +95,25 @@ for CloudWatch, plain text for containers), `h` reads further back (30 minutes, 
 follows new lines, `w` wraps. **Live Tail** is billed by AWS per minute after 1,800 free minutes a month; it ends
 when its view closes.
 
-**Costs** come from Cost Explorer, which charges 1 cent per request. awsdeck asks only when a cost list is opened,
-never on its own, and keeps the answer for 6 hours in `~/.cache/awsdeck/costs/`; `r` asks again. Amounts are
+**Costs** come from Cost Explorer, which charges 1 cent per request. cloudeck asks only when a cost list is opened,
+never on its own, and keeps the answer for 6 hours in `~/.cache/cloudeck/costs/`; `r` asks again. Amounts are
 unblended costs; the month in progress is marked "so far" and has no change against the month before. Costs per tag
 need the tag to be activated as a cost allocation tag in the Billing console.
 
 Docker containers and their logs come from the instance through SSM Run Command (`AWS-RunShellScript`), read-only;
-each read shows up in the Run Command history with the comment `awsdeck: containers` or `awsdeck: logs`.
+each read shows up in the Run Command history with the comment `cloudeck: containers` or `cloudeck: logs`.
 
 ## Safety
 
 - Everything that changes something asks first. On a **protected profile** the resource's name has to be typed.
-- **Read-only mode** (`--read-only`, `AWSDECK_READ_ONLY=1` or `read_only = true`) blocks all changes and shells;
+- **Read-only mode** (`--read-only`, `CLOUDECK_READ_ONLY=1` or `read_only = true`) blocks all changes and shells;
   reading, downloading and copying still work.
-- Every change is written to `~/.local/state/awsdeck/actions.log`, one JSON line each: time, profile, account,
+- Every change is written to `~/.local/state/cloudeck/actions.log`, one JSON line each: time, profile, account,
   region, action, resource and outcome.
 
 ## Settings
 
-Optional, in `~/.config/awsdeck/config.toml` (or `--config <file>`, `AWSDECK_CONFIG`):
+Optional, in `~/.config/cloudeck/config.toml` (or `--config <file>`, `CLOUDECK_CONFIG`):
 
 ```toml
 theme = "catppuccin"                     # terminal (default), catppuccin, nord, gruvbox, dracula
@@ -126,12 +131,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The screen tests compare against snapshots in `crates/awsdeck/src/ui/snapshots/`. After an intended change to the
+The screen tests compare against snapshots in `crates/cloudeck/src/ui/snapshots/`. After an intended change to the
 UI, update them with `INSTA_UPDATE=always cargo test` (or `cargo insta review` with
 [cargo-insta](https://insta.rs/docs/cli/)).
 
-The code is split in two crates: `awsdeck-core` (settings, profiles, the catalogue of resource kinds, AWS access; no
-terminal) and `awsdeck` (the TUI). A new kind of resource starts in `catalog.rs` (name, aliases, columns, actions) and
+The code is split in two crates: `cloudeck-core` (settings, profiles, the catalogue of resource kinds, AWS access; no
+terminal) and `cloudeck` (the TUI). A new kind of resource starts in `catalog.rs` (name, aliases, columns, actions) and
 `services/` (the SDK calls). Everything that talks to AWS goes through the `Backend` trait; `DemoBackend` implements
 it with made-up data for `--demo` and the tests. The app is a state machine: `App::update` takes a message and
 returns effects, which the runtime carries out, so it is tested without AWS or a terminal.
@@ -142,4 +147,4 @@ The AWS SDK crates are large: a first build takes a few minutes, later ones are 
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT licence](LICENSE-MIT) at your option.
 
-awsdeck is not affiliated with or endorsed by Amazon Web Services.
+cloudeck is not affiliated with or endorsed by Amazon Web Services.

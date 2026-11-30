@@ -1,0 +1,20 @@
+---
+source: crates/cloudeck/src/ui/tests.rs
+expression: "draw_sized(&mut connected(), 60, 16)"
+---
+" ◆ cloudeck   acme-prod  ·  eu-central-1  PROTECTED   DEMO  "
+" Services                                                   "
+"╭ Services ────────────────────────────────────────────────╮"
+"│ COMPUTE                                                  │"
+"│ › EC2 Instances                                        4 │"
+"│   Lambda Functions                                     3 │"
+"│   ECS Clusters                                         1 │"
+"│   ECR Repositories                                     3 │"
+"│ STORAGE & DATA                                           │"
+"│   S3 Buckets                                           3 │"
+"│   EC2 Volumes                                          5 │"
+"│   RDS Databases                                        2 │"
+"│   Backup Vaults                                        2 │"
+"│   Backup Jobs                                          4 │"
+"╰──────────────────────────────────────────────────────────╯"
+" enter open  : jump  P profile  R region  ? help  q quit    "

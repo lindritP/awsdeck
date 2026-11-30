@@ -1,0 +1,22 @@
+---
+source: crates/cloudeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" ◆ cloudeck   acme-prod  ·  eu-central-1 Frankfurt  ·  1111-2222-3333                                 PROTECTED   DEMO  "
+" Services › Route 53 Hosted Zones › acme-shop.example › Records                                                         "
+"╭ Services ──────────────────────╮╭ acme-shop.example › Records 8 ─────────────────────────────────────────────────────╮"
+"│   Lambda Functions           3 ││ NAME                      TYPE    TTL      VALUE                    ROUTING        │"
+"│   ECS Clusters               1 ││ acme-shop.example         SOA     900      ns-1.awsdns-01.org. aws                 │"
+"│   ECR Repositories           3 ││ acme-shop.example         NS      172800   ns-1.awsdns-01.org., ns                 │"
+"│ STORAGE & DATA                 ││ acme-shop.example         A                alias → shop-alb-123456                 │"
+"│   S3 Buckets                 3 ││ acme-shop.example         MX      3600     10 mail.acme-shop.examp                 │"
+"│   EC2 Volumes                5 ││ acme-shop.example         TXT     300      "v=spf1 include:amazons                 │"
+"│   RDS Databases              2 ││ api.acme-shop.example     A       60       203.0.113.10             weighted 90    │"
+"│   Backup Vaults              2 ││ api.acme-shop.example     A       60       203.0.113.11             weighted 10    │"
+"│   Backup Jobs                4 ││ www.acme-shop.example     CNAME   300      acme-shop.example                       │"
+"│ NETWORK                        ││                                                                                    │"
+"│   EC2 Security Groups        3 ││                                                                                    │"
+"│   EC2 Elastic IPs            2 ││                                                                                    │"
+"│ › Route 53 Hosted Zones      2 ││                                                                                    │"
+"╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────╯"
+" d details  a actions  n create record  space mark  / filter  o sort  esc back                                          "

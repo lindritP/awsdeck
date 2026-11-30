@@ -1,0 +1,14 @@
+---
+source: crates/cloudeck/src/ui/tests.rs
+expression: "draw_sized(&mut app, 90, 10)"
+---
+" ◆ cloudeck   no profile                                                                  "
+" Services                                                                                 "
+"                                                                                          "
+"  ╭ Session ───────────────────────────────────────────────────────────────────────────╮  "
+"  │                                                                                    │  "
+"  │  No AWS profiles found in ~/.aws/config.                                           │  "
+"  │  Set one up with `aws configure sso`, then start cloudeck again.                   │  "
+"  │                                                                                    │  "
+"  ╰────────────────────────────────────────────────────────────────────────────────────╯  "
+" P profile  R region  ? help  q quit                                                      "

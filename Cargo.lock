@@ -928,51 +928,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "awsdeck"
-version = "0.0.1"
-dependencies = [
- "awsdeck-core",
- "clap",
- "color-eyre",
- "crossterm",
- "insta",
- "jiff",
- "ratatui",
- "tokio",
-]
-
-[[package]]
-name = "awsdeck-core"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "aws-config",
- "aws-credential-types",
- "aws-sdk-backup",
- "aws-sdk-cloudwatchlogs",
- "aws-sdk-costexplorer",
- "aws-sdk-ec2",
- "aws-sdk-ecr",
- "aws-sdk-ecs",
- "aws-sdk-iam",
- "aws-sdk-lambda",
- "aws-sdk-rds",
- "aws-sdk-resourcegroupstagging",
- "aws-sdk-route53",
- "aws-sdk-s3",
- "aws-sdk-ssm",
- "aws-sdk-sts",
- "aws-smithy-types",
- "jiff",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml",
-]
-
-[[package]]
 name = "backtrace"
 version = "0.3.77"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1185,6 +1140,51 @@ name = "clap_lex"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
+
+[[package]]
+name = "cloudeck"
+version = "0.0.1"
+dependencies = [
+ "clap",
+ "cloudeck-core",
+ "color-eyre",
+ "crossterm",
+ "insta",
+ "jiff",
+ "ratatui",
+ "tokio",
+]
+
+[[package]]
+name = "cloudeck-core"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "aws-config",
+ "aws-credential-types",
+ "aws-sdk-backup",
+ "aws-sdk-cloudwatchlogs",
+ "aws-sdk-costexplorer",
+ "aws-sdk-ec2",
+ "aws-sdk-ecr",
+ "aws-sdk-ecs",
+ "aws-sdk-iam",
+ "aws-sdk-lambda",
+ "aws-sdk-rds",
+ "aws-sdk-resourcegroupstagging",
+ "aws-sdk-route53",
+ "aws-sdk-s3",
+ "aws-sdk-ssm",
+ "aws-sdk-sts",
+ "aws-smithy-types",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+]
 
 [[package]]
 name = "cmake"

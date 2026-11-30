@@ -1,0 +1,22 @@
+---
+source: crates/cloudeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" ◆ cloudeck   acme-prod  ·  eu-central-1 Frankfurt  ·  1111-2222-3333                                 PROTECTED   DEMO  "
+" Services › IAM Roles › shop-api-task › Policies                                                                        "
+"╭ Services ──────────────────────╮╭ shop-api-task › Policies 3 ────────────────────────────────────────────────────────╮"
+"│   Backup Jobs                4 ││ NAME                                TYPE         ARN                               │"
+"│ NETWORK                        ││ AmazonSSMManagedInstanceCore        AWS managed  arn:aws:iam::aws:policy/AmazonSSM │"
+"│   EC2 Security Groups        3 ││ shop-assets-read                    managed      arn:aws:iam::111122223333:policy/ │"
+"│   EC2 Elastic IPs            2 ││ allow-parameters                    inline                                         │"
+"│   Route 53 Hosted Zones      2 ││                                                                                    │"
+"│ OPERATIONS                     ││                                                                                    │"
+"│   CloudWatch Log Groups      4 ││                                                                                    │"
+"│   SSM Parameters             4 ││                                                                                    │"
+"│   SSM Documents              2 ││                                                                                    │"
+"│   SSM Run Command            4 ││                                                                                    │"
+"│ SECURITY                       ││                                                                                    │"
+"│   IAM Users                  3 ││                                                                                    │"
+"│ › IAM Roles                  4 ││                                                                                    │"
+"╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────╯"
+" d details  a actions  v show document  space mark  / filter  o sort  esc back                                          "

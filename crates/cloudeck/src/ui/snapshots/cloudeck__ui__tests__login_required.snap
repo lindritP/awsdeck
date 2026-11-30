@@ -1,0 +1,22 @@
+---
+source: crates/cloudeck/src/ui/tests.rs
+expression: "draw_sized(&mut app, 100, 18)"
+---
+" ◆ cloudeck   acme-prod  ·  eu-central-1 Frankfurt  ·  ● login required           PROTECTED   DEMO  "
+" Services                                                                                           "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"              ╭ Login required ──────────────────────────────────────────────────────╮              "
+"  ╭ Session ──│                                                                      │───────────╮  "
+"  │           │  The SSO session of acme-prod has expired or was never started.      │           │  "
+"  │  Profile  │                                                                      │           │  "
+"  │  Region   │  enter  log in with the AWS CLI (opens your browser)                 │           │  "
+"  │  Status   │  P      choose another profile                                       │           │  "
+"  │           │  esc    not now                                                      │           │  "
+"  ╰───────────│                                                                      │───────────╯  "
+"              ╰──────────────────────────────────────────────────────────────────────╯              "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+" enter log in  P other profile  esc close                                                           "

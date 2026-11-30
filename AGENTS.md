@@ -1,8 +1,10 @@
-# awsdeck: notes for coding agents
+# cloudeck: notes for coding agents
 
 `CLAUDE.md` is a link to this file, so OpenCode and Claude Code read the same.
 
 ## What it is
+
+Formerly awsdeck (renamed after v0.6); the local checkout may still be in a folder of that name.
 
 A terminal UI for AWS in the style of k9s, in Rust with Ratatui. It works in any account without configuration: a list
 of services, `:` jumps to a list, `enter` drills down, `d` shows details (`J` the raw JSON from the AWS CLI), `a`
@@ -22,18 +24,18 @@ tag with `$`), compare two resources (`space` marks, `=` compares). **Next:** 1.
 - The owner writes in German: answer in German. Code, comments, commit messages, UI and docs are in English.
 - Ask before decisions that change the plan; record them in docs/PLAN.md.
 - Commits are made as `lindritP <lindrit@prekaj.at>` (set in this repo's git config, do not change it). Push to
-  `main` on GitHub (`lindritP/awsdeck`, public) and check that CI passes (`gh run watch`).
+  `main` on GitHub (`lindritP/cloudeck`, public) and check that CI passes (`gh run watch`).
 
 ## Safety with the owner's AWS account
 
 - The profiles are in `~/.aws/config`. **All of them reach the production account** (an EC2 server with Docker
   Compose, S3 buckets with customer data). Use `readonly` for reading; the others are listed as protected in
-  `~/.config/awsdeck/config.toml`.
+  `~/.config/cloudeck/config.toml`.
 - **Never run an action that changes something in the real account** (stop, delete, upload, invoke, put parameter,
   run document, …) without the owner's explicit consent. Test changes with `--demo` and unit tests.
 - Commands on the production server through SSM only read (`docker ps`, `docker logs`).
 - Live Tail is billed per minute: keep tests short. Cost Explorer costs 1 cent per request: open cost lists
-  sparingly; answers are cached in `~/.cache/awsdeck/costs/` for 6 hours.
+  sparingly; answers are cached in `~/.cache/cloudeck/costs/` for 6 hours.
 - **No real data in the public repo:** no account IDs, IPs, bucket, instance or profile names, e-mail addresses.
   Tests and the demo use `111122223333`, `203.0.113.x` and made-up names. Before committing, search the diff for the
   account ID (`aws sts get-caller-identity --profile readonly`), the server's public IP and the bucket names
@@ -48,7 +50,7 @@ cargo test --workspace
 cargo run -- --demo          # made-up data, no AWS account needed
 ```
 
-- Screen tests are `insta` snapshots in `crates/awsdeck/src/ui/snapshots/`. After an intended UI change:
+- Screen tests are `insta` snapshots in `crates/cloudeck/src/ui/snapshots/`. After an intended UI change:
   `INSTA_UPDATE=always cargo test`, then read the changed `.snap` files before committing them.
 - **Disk space is scarce on this Mac.** The AWS SDK crates are huge (`aws-sdk-ec2` alone ~900 MB per build).
   - Pass `-D warnings` to clippy as above, never through `RUSTFLAGS`: changing `RUSTFLAGS` rebuilds everything.
@@ -63,11 +65,12 @@ cargo run -- --demo          # made-up data, no AWS account needed
 
 Two crates:
 
-- `crates/awsdeck-core`: no terminal. Settings (`config.rs`), AWS profiles (`profiles.rs`), confirmation rules
+- `crates/cloudeck-core`: no terminal. Settings (`config.rs`), AWS profiles (`profiles.rs`), confirmation rules
   (`guard.rs`), action log (`audit.rs`), the resource model (`resource.rs`: `Kind`, `Scope`, `Item`, `Cell`,
   `Action`, `ActionSpec`), the catalogue of kinds (`catalog.rs`: titles, aliases, columns, actions, raw JSON
   command), one module per service in `services/`, and the `Backend` trait with `AwsBackend` and `DemoBackend`.
-- `crates/awsdeck`: the TUI. `app/` is a state machine: `App::update(Msg) -> Vec<Effect>` waits for nothing and draws
+- `crates/cloudeck`: the TUI. `logo.rs` is the logo; after changing it, redraw the README's SVGs with
+  `python3 scripts/logo-svg.py crates/cloudeck/src/logo.rs docs`. `app/` is a state machine: `App::update(Msg) -> Vec<Effect>` waits for nothing and draws
   nothing; `runtime.rs` carries out the effects (AWS calls as tokio tasks, programs that get the terminal, clipboard,
   action log). The screen is a stack of views (`app/views.rs`); answers carry the ID of the view that asked and are
   dropped if it is gone. `ui/` draws.

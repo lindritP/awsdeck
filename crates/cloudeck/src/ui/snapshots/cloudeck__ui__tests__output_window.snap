@@ -1,0 +1,20 @@
+---
+source: crates/cloudeck/src/ui/tests.rs
+expression: "draw_sized(&mut app, 100, 16)"
+---
+" ◆ cloudeck   acme-prod  ·  eu-central-1 Frankfurt  ·  1111-2222-3333             PROTECTED   DEMO  "
+" Services › Lambda Functions                                                                        "
+"╭ Se╭ Invoked shop-image-resize ───────────────────────────────────────────────────────────────╮───╮"
+"│ CO│                                                                                          │   │"
+"│   │  Status    200                                                                           │   │"
+"│ › │  Version   $LATEST                                                                       │   │"
+"│   │                                                                                          │   │"
+"│   │  Response                                                                                │   │"
+"│ ST│  {                                                                                       │   │"
+"│   │    "ok": true                                                                            │   │"
+"│   │  }                                                                                       │   │"
+"│   │                                                                                          │   │"
+"│   │                                                                                          │   │"
+"│   ╰───────────────────────────────────────────────────────────────────────────── y copies it ╯   │"
+"╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────╯"
+" j/k scroll  y copy  esc close                                                                      "

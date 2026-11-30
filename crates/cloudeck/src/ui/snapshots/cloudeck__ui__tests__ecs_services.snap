@@ -1,0 +1,22 @@
+---
+source: crates/cloudeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" ◆ cloudeck   acme-prod  ·  eu-central-1 Frankfurt  ·  1111-2222-3333                                 PROTECTED   DEMO  "
+" Services › ECS Clusters › shop › Services                                                                              "
+"╭ Services ──────────────────────╮╭ shop › Services 3 ─────────────────────────────────────────────────────────────────╮"
+"│ COMPUTE                        ││ NAME                STATUS     TASKS    ROLLOUT       LAUNCH    TASK DEFINITION    │"
+"│   EC2 Instances              4 ││ shop-api            ACTIVE     2/2      completed     FARGATE   shop-api:42        │"
+"│   Lambda Functions           3 ││ shop-web            ACTIVE     1/2      in progress   FARGATE   shop-web:17        │"
+"│ › ECS Clusters               1 ││ shop-worker         ACTIVE     1/1      completed     FARGATE   shop-worker:9      │"
+"│   ECR Repositories           3 ││                                                                                    │"
+"│ STORAGE & DATA                 ││                                                                                    │"
+"│   S3 Buckets                 3 ││                                                                                    │"
+"│   EC2 Volumes                5 ││                                                                                    │"
+"│   RDS Databases              2 ││                                                                                    │"
+"│   Backup Vaults              2 ││                                                                                    │"
+"│   Backup Jobs                4 ││                                                                                    │"
+"│ NETWORK                        ││                                                                                    │"
+"│   EC2 Security Groups        3 ││                                                                                    │"
+"╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────╯"
+" enter open  d details  a actions  l logs  space mark  / filter  o sort  esc back                                       "

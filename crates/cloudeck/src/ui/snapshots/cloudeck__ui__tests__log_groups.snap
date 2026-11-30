@@ -1,0 +1,22 @@
+---
+source: crates/cloudeck/src/ui/tests.rs
+expression: "draw(&mut list(\"logs\"))"
+---
+" ◆ cloudeck   acme-prod  ·  eu-central-1 Frankfurt  ·  1111-2222-3333                                 PROTECTED   DEMO  "
+" Services › CloudWatch Log Groups                                                                                       "
+"╭ Services ──────────────────────╮╭ CloudWatch Log Groups 4 ───────────────────────────────────────────────────────────╮"
+"│   ECR Repositories           3 ││ NAME                             STORED      RETENTION   CLASS        CREATED      │"
+"│ STORAGE & DATA                 ││ /aws/lambda/shop-image-resize    1.2 MB      30 days     STANDARD     40 h ago     │"
+"│   S3 Buckets                 3 ││ /aws/lambda/shop-nightly-report  88.1 KB     14 days     STANDARD     8 days ago   │"
+"│   EC2 Volumes                5 ││ /aws/lambda/shop-order-mailer    402 KB      never       STANDARD     12 days ago  │"
+"│   RDS Databases              2 ││ /shop/caddy-access               98.3 MB     90 days     STANDARD     16 days ago  │"
+"│   Backup Vaults              2 ││                                                                                    │"
+"│   Backup Jobs                4 ││                                                                                    │"
+"│ NETWORK                        ││                                                                                    │"
+"│   EC2 Security Groups        3 ││                                                                                    │"
+"│   EC2 Elastic IPs            2 ││                                                                                    │"
+"│   Route 53 Hosted Zones      2 ││                                                                                    │"
+"│ OPERATIONS                     ││                                                                                    │"
+"│ › CloudWatch Log Groups      4 ││                                                                                    │"
+"╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────╯"
+" enter open  d details  a actions  l events  t Live Tail (billed per minute)  space mark  / filter  o sort  esc back    "
