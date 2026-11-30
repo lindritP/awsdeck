@@ -1,0 +1,16 @@
+---
+source: crates/awsdeck/src/ui/tests.rs
+expression: "draw_sized(&mut app, 100, 12)"
+---
+" awsdeck  Acme Shop  profile acme-prod  region eu-central-1  account 1111-2222-3  PROTECTED   DEMO  "
+"╭ Logs · api ──────────────────────────────────────────────────────────────────────────────────────╮"
+"│ 11:58:01 INFO  GET /api/orders -> 200 (12 ms)                                                    │"
+"│ 11:58:40 WARN  HV000271: Using `@Valid` on a container (java.util.List) is deprecated. You       │"
+"│          should apply the annotation on the type argument(s).                                    │"
+"│ 11:59:12 INFO  GET /api/cart -> 200 (8 ms)                                                       │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"╰───────────────────────────────────────────────────────────────────────────── following new lines ╯"
+" j/k scroll   G follow   w wrap   s shell   esc back                                                "

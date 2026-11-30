@@ -1,16 +1,23 @@
-//! Draws the app. Reads the state, changes nothing but `App::areas`, which the mouse handling needs.
+//! Draws the app. Reads the state, changes nothing but `App::areas` (for the mouse) and the scroll state of lists.
 
-use awsdeck_core::regions;
+mod dashboard;
+mod deploy;
+mod format;
+mod logs;
+
+use awsdeck_core::{guard::Confirmation, regions};
 use ratatui::{
     Frame,
     layout::{Constraint, Flex, Layout, Rect},
     style::{Modifier, Style, Stylize},
     text::{Line, Span, Text},
-    widgets::{Block, BorderType, Clear, HighlightSpacing, List, ListItem, Paragraph, Wrap},
+    widgets::{
+        Block, BorderType, Clear, HighlightSpacing, List, ListItem, Padding, Paragraph, Wrap,
+    },
 };
 
 use crate::{
-    app::{App, NoticeKind, Overlay, Status},
+    app::{App, Confirm, NoticeKind, Overlay, Status, View},
     picker::Picker,
 };
 
@@ -26,13 +33,22 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     .areas(frame.area());
 
     render_header(app, frame, header);
-    render_session(app, frame, body);
+    app.areas.tiles.clear();
+    app.areas.rows = Rect::default();
+    // taken out while drawing: views keep scroll state that drawing updates
+    let mut view = std::mem::replace(&mut app.view, View::Dashboard);
+    match &mut view {
+        View::Dashboard if app.shows_dashboard() => dashboard::render(app, frame, body),
+        View::Dashboard => render_session(app, frame, body),
+        View::Logs(logs) => logs::render(app, logs, frame, body),
+        View::Deploy(deploy) => deploy::render(app, deploy, frame, body),
+    }
+    app.view = view;
     render_footer(app, frame, footer);
 
     app.areas.overlay = Rect::default();
     app.areas.list = Rect::default();
     let area = frame.area();
-    // taken out while drawing: the picker's list state changes, and so do `app.areas`
     let mut overlay = app.overlay.take();
     match &mut overlay {
         Some(Overlay::Profiles(picker) | Overlay::Regions(picker)) => {
@@ -40,6 +56,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         }
         Some(Overlay::Help) => render_help(app, frame, area),
         Some(Overlay::Login) => render_login(app, frame, area),
+        Some(Overlay::Confirm(confirm)) => render_confirm(app, confirm, frame, area),
         None => {}
     }
     app.overlay = overlay;
@@ -79,6 +96,13 @@ fn render_header(app: &mut App, frame: &mut Frame, area: Rect) {
         Span::styled(" awsdeck ", theme.badge(theme.accent)),
         Span::raw(" "),
     ];
+    if let Some(project) = &app.project {
+        spans.push(Span::styled(
+            project.project.name.clone(),
+            Style::new().fg(theme.text).bold(),
+        ));
+        spans.push(Span::raw("  "));
+    }
     app.areas.profile = Rect::default();
     app.areas.region = Rect::default();
 
@@ -105,14 +129,28 @@ fn render_header(app: &mut App, frame: &mut Frame, area: Rect) {
         ];
         app.areas.region = Rect::new(x, area.y, width(&region), 1);
         spans.extend(region);
+        spans.push(Span::raw("  "));
 
-        if let Status::Connected(identity) = &session.status {
-            spans.push(Span::raw("  "));
-            spans.push(Span::styled("account ", Style::new().fg(theme.muted)));
-            spans.push(Span::styled(
-                account(&identity.account),
-                Style::new().fg(theme.text),
-            ));
+        match &session.status {
+            Status::Connected(identity) => {
+                spans.push(Span::styled("account ", Style::new().fg(theme.muted)));
+                spans.push(Span::styled(
+                    account(&identity.account),
+                    Style::new().fg(theme.text),
+                ));
+            }
+            Status::Checking | Status::LoggingIn => spans.push(Span::styled(
+                SPINNER[app.spinner() % SPINNER.len()],
+                Style::new().fg(theme.accent),
+            )),
+            Status::LoginRequired => spans.push(Span::styled(
+                "● login required",
+                Style::new().fg(theme.warning),
+            )),
+            Status::Failed(_) => spans.push(Span::styled(
+                "● no credentials",
+                Style::new().fg(theme.danger),
+            )),
         }
     } else {
         spans.push(Span::styled("no profile", Style::new().fg(theme.muted)));
@@ -191,7 +229,7 @@ fn render_session(app: &App, frame: &mut Frame, area: Rect) {
             lines.push(Line::from(vec![label("Account"), value(account_text)]));
             lines.extend(wrapped("Identity", &arn, Style::new().fg(theme.text)));
 
-            let spinner = SPINNER[app.spinner % SPINNER.len()];
+            let spinner = SPINNER[app.spinner() % SPINNER.len()];
             match &session.status {
                 Status::Checking => lines.push(Line::from(vec![
                     label("Status"),
@@ -227,7 +265,18 @@ fn render_session(app: &App, frame: &mut Frame, area: Rect) {
                 }
             }
             lines.push(Line::default());
-            lines.push(Line::from("The project dashboard arrives with v0.2.").fg(theme.muted));
+            match &app.project {
+                Some(project) => lines.extend(wrapped(
+                    "Project",
+                    &format!("{}: the dashboard opens once the credentials work.", project.project.name),
+                    Style::new().fg(theme.muted),
+                )),
+                None => lines.extend(wrapped(
+                    "Project",
+                    "none: put a .awsdeck.toml into the project's folder for a dashboard (see the README).",
+                    Style::new().fg(theme.muted),
+                )),
+            }
         }
     }
 
@@ -242,7 +291,7 @@ fn render_session(app: &App, frame: &mut Frame, area: Rect) {
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(theme.border))
         .title(Line::from(" Session ").fg(theme.text).bold())
-        .padding(ratatui::widgets::Padding::new(2, 2, 1, 0));
+        .padding(Padding::new(2, 2, 1, 0));
     // no wrapping here: the values are wrapped already, below their column
     frame.render_widget(Paragraph::new(lines).block(block), card);
 }
@@ -257,33 +306,60 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
         frame.render_widget(Line::from(format!(" {}", notice.text)).fg(color), area);
         return;
     }
-    let hints: &[(&str, &str)] = match &app.overlay {
-        Some(Overlay::Profiles(picker) | Overlay::Regions(picker)) if picker.filtering => &[
+    let hints: &[(&str, &str)] = match (&app.overlay, &app.view) {
+        (Some(Overlay::Profiles(picker) | Overlay::Regions(picker)), _) if picker.filtering => &[
             ("type", "filter"),
             ("↑↓", "move"),
             ("enter", "choose"),
             ("esc", "clear"),
         ],
-        Some(Overlay::Profiles(_)) => &[
+        (Some(Overlay::Profiles(_)), _) => &[
             ("j/k", "move"),
             ("/", "filter"),
             ("enter", "choose"),
             ("l", "log in"),
             ("esc", "close"),
         ],
-        Some(Overlay::Regions(_)) => &[
+        (Some(Overlay::Regions(_)), _) => &[
             ("j/k", "move"),
             ("/", "filter"),
             ("enter", "choose"),
             ("esc", "close"),
         ],
-        Some(Overlay::Login) => &[
+        (Some(Overlay::Login), _) => &[
             ("enter", "log in"),
             ("P", "other profile"),
             ("esc", "close"),
         ],
-        Some(Overlay::Help) => &[("any key", "close")],
-        None => &[
+        (Some(Overlay::Help), _) => &[("any key", "close")],
+        (Some(Overlay::Confirm(confirm)), _) => match confirm.confirmation {
+            Confirmation::YesNo => &[("y", "confirm"), ("n/esc", "cancel")],
+            Confirmation::TypeName(_) => &[
+                ("type", "the name"),
+                ("enter", "confirm"),
+                ("esc", "cancel"),
+            ],
+        },
+        (None, View::Logs(_)) => &[
+            ("j/k", "scroll"),
+            ("G", "follow"),
+            ("w", "wrap"),
+            ("s", "shell"),
+            ("esc", "back"),
+        ],
+        (None, View::Deploy(_)) => &[("j/k", "choose"), ("enter", "redeploy"), ("esc", "back")],
+        (None, View::Dashboard) if app.shows_dashboard() => &[
+            ("tab", "focus"),
+            ("j/k", "select"),
+            ("enter", "logs"),
+            ("s", "shell"),
+            ("d", "deploy"),
+            ("r", "refresh"),
+            ("P", "profile"),
+            ("?", "help"),
+            ("q", "quit"),
+        ],
+        (None, View::Dashboard) => &[
             ("P", "profile"),
             ("R", "region"),
             ("r", "refresh"),
@@ -376,28 +452,49 @@ fn render_picker(app: &mut App, picker: &mut Picker, frame: &mut Frame, area: Re
 fn render_help(app: &mut App, frame: &mut Frame, area: Rect) {
     let theme = app.theme;
     let rows: &[(&str, &str)] = &[
-        ("P", "choose a profile (or click it in the header)"),
-        ("R", "choose a region (or click it in the header)"),
-        ("r", "check the credentials again"),
+        ("Dashboard", ""),
+        ("tab", "move the focus between the tiles (or click one)"),
+        ("j/k ↑↓", "choose a container"),
+        ("enter", "logs of the container, or open the focused tile"),
+        ("s", "shell in the container, or on the server"),
+        ("d", "releases and redeploy"),
+        ("r", "check the credentials and read everything again"),
+        ("", ""),
+        ("Everywhere", ""),
+        (
+            "P / R",
+            "choose a profile / region (or click it in the header)",
+        ),
         ("l", "log in (SSO profiles, runs aws sso login)"),
         ("T", "next theme"),
-        ("?", "this help"),
+        ("esc", "back, close, cancel"),
         ("q", "quit (Ctrl+C anywhere)"),
         ("", ""),
-        ("j/k ↑↓", "move in lists, mouse wheel too"),
-        ("/", "filter a list, Esc clears the filter"),
+        ("Lists", ""),
+        ("j/k ↑↓", "move, mouse wheel too"),
+        ("/", "filter, Esc clears the filter"),
         ("enter", "choose, or click an item twice"),
     ];
     let lines: Vec<Line> = rows
         .iter()
         .map(|(key, action)| {
-            Line::from(vec![
-                Span::styled(format!(" {key:<8}"), Style::new().fg(theme.accent).bold()),
-                Span::styled(*action, Style::new().fg(theme.text)),
-            ])
+            if action.is_empty() {
+                Line::from(Span::styled(
+                    format!(" {key}"),
+                    Style::new().fg(theme.text).bold(),
+                ))
+            } else {
+                Line::from(vec![
+                    Span::styled(
+                        format!("   {key:<10}"),
+                        Style::new().fg(theme.accent).bold(),
+                    ),
+                    Span::styled(*action, Style::new().fg(theme.text)),
+                ])
+            }
         })
         .collect();
-    let popup = centered(area, 60, lines.len() as u16 + 4);
+    let popup = centered(area, 70, lines.len() as u16 + 4);
     app.areas.overlay = popup;
     frame.render_widget(Clear, popup);
     frame.render_widget(
@@ -406,7 +503,7 @@ fn render_help(app: &mut App, frame: &mut Frame, area: Rect) {
                 .border_type(BorderType::Rounded)
                 .border_style(Style::new().fg(theme.accent))
                 .title(Line::from(" Keys ").fg(theme.text).bold())
-                .padding(ratatui::widgets::Padding::vertical(1)),
+                .padding(Padding::vertical(1)),
         ),
         popup,
     );
@@ -448,7 +545,62 @@ fn render_login(app: &mut App, frame: &mut Frame, area: Rect) {
                 .border_type(BorderType::Rounded)
                 .border_style(Style::new().fg(theme.warning))
                 .title(Line::from(" Login required ").fg(theme.text).bold())
-                .padding(ratatui::widgets::Padding::new(2, 2, 1, 0)),
+                .padding(Padding::new(2, 2, 1, 0)),
+        ),
+        popup,
+    );
+}
+
+fn render_confirm(app: &mut App, confirm: &Confirm, frame: &mut Frame, area: Rect) {
+    let theme = app.theme;
+    let width = 72u16;
+    let text_width = usize::from(width - 6);
+    let mut lines: Vec<Line> = confirm
+        .lines
+        .iter()
+        .flat_map(|line| wrap(line, text_width))
+        .map(|line| Line::from(Span::styled(line, Style::new().fg(theme.text))))
+        .collect();
+    lines.push(Line::default());
+    match &confirm.confirmation {
+        Confirmation::YesNo => lines.push(Line::from(vec![
+            Span::styled("y", Style::new().fg(theme.accent).bold()),
+            Span::styled(" confirm   ", Style::new().fg(theme.muted)),
+            Span::styled("n", Style::new().fg(theme.accent).bold()),
+            Span::styled(" cancel", Style::new().fg(theme.muted)),
+        ])),
+        Confirmation::TypeName(name) => {
+            lines.push(Line::from(vec![
+                Span::styled("Protected profile. Type ", Style::new().fg(theme.muted)),
+                Span::styled(name.clone(), Style::new().fg(theme.danger).bold()),
+                Span::styled(" to confirm:", Style::new().fg(theme.muted)),
+            ]));
+            let color = if confirm.ready() {
+                theme.success
+            } else {
+                theme.text
+            };
+            lines.push(Line::from(vec![
+                Span::styled("› ", Style::new().fg(theme.accent)),
+                Span::styled(confirm.input.clone(), Style::new().fg(color).bold()),
+                Span::styled("▏", Style::new().fg(theme.accent)),
+            ]));
+        }
+    }
+    let popup = centered(area, width, lines.len() as u16 + 3);
+    app.areas.overlay = popup;
+    frame.render_widget(Clear, popup);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(Style::new().fg(theme.warning))
+                .title(
+                    Line::from(format!(" {} ", confirm.title))
+                        .fg(theme.text)
+                        .bold(),
+                )
+                .padding(Padding::new(2, 2, 1, 0)),
         ),
         popup,
     );
@@ -505,160 +657,4 @@ fn account(id: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use awsdeck_core::{
-        backend::{BackendError, Identity},
-        config::Config,
-        profiles::{Profile, ProfileKind},
-    };
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    use ratatui::{Terminal, backend::TestBackend};
-
-    use super::*;
-    use crate::app::{Msg, Options};
-
-    fn demo_app() -> App {
-        let profile = |name: &str, kind, region: &str| Profile {
-            name: name.into(),
-            kind,
-            region: Some(region.into()),
-        };
-        let mut app = App::new(Options {
-            profiles: vec![
-                profile("acme-prod", ProfileKind::Sso, "eu-central-1"),
-                profile("acme-staging", ProfileKind::Sso, "eu-central-1"),
-                profile("sandbox", ProfileKind::Static, "us-east-1"),
-            ],
-            profile_arg: Some("acme-prod".into()),
-            config: Config {
-                protected_profiles: vec!["*prod*".into()],
-                ..Config::default()
-            },
-            demo: true,
-            ..Options::default()
-        });
-        app.start();
-        app
-    }
-
-    fn connect(app: &mut App) {
-        app.update(Msg::Identity {
-            generation: 1,
-            result: Ok(Identity {
-                account: "111122223333".into(),
-                arn: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Admin_0f1e/demo".into(),
-            }),
-        });
-    }
-
-    fn key(app: &mut App, code: KeyCode) {
-        app.update(Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)));
-    }
-
-    fn draw(app: &mut App) -> TestBackend {
-        let mut terminal = Terminal::new(TestBackend::new(90, 20)).unwrap();
-        terminal.draw(|frame| render(app, frame)).unwrap();
-        terminal.backend().clone()
-    }
-
-    #[test]
-    fn checking() {
-        insta::assert_snapshot!(draw(&mut demo_app()));
-    }
-
-    #[test]
-    fn connected() {
-        let mut app = demo_app();
-        connect(&mut app);
-        insta::assert_snapshot!(draw(&mut app));
-    }
-
-    #[test]
-    fn login_required() {
-        let mut app = demo_app();
-        app.update(Msg::Identity {
-            generation: 1,
-            result: Err(BackendError::LoginRequired),
-        });
-        insta::assert_snapshot!(draw(&mut app));
-    }
-
-    #[test]
-    fn failed() {
-        let mut app = demo_app();
-        app.read_only = true;
-        app.update(Msg::Identity {
-            generation: 1,
-            result: Err(BackendError::NoCredentials(
-                "AWS rejects the credentials of this profile (InvalidClientTokenId)".into(),
-            )),
-        });
-        insta::assert_snapshot!(draw(&mut app));
-    }
-
-    #[test]
-    fn profile_picker() {
-        let mut app = demo_app();
-        connect(&mut app);
-        key(&mut app, KeyCode::Char('P'));
-        insta::assert_snapshot!(draw(&mut app));
-    }
-
-    #[test]
-    fn region_picker_filtered() {
-        let mut app = demo_app();
-        connect(&mut app);
-        key(&mut app, KeyCode::Char('R'));
-        for c in "/eu-".chars() {
-            key(&mut app, KeyCode::Char(c));
-        }
-        insta::assert_snapshot!(draw(&mut app));
-    }
-
-    #[test]
-    fn help() {
-        let mut app = demo_app();
-        connect(&mut app);
-        key(&mut app, KeyCode::Char('?'));
-        insta::assert_snapshot!(draw(&mut app));
-    }
-
-    #[test]
-    fn no_profiles() {
-        let mut app = App::new(Options::default());
-        insta::assert_snapshot!(draw(&mut app));
-    }
-
-    #[test]
-    fn records_where_the_header_is_clickable() {
-        let mut app = demo_app();
-        draw(&mut app);
-        assert_eq!(app.areas.profile, Rect::new(10, 0, 17, 1));
-        assert_eq!(app.areas.region, Rect::new(29, 0, 19, 1));
-    }
-
-    #[test]
-    fn wraps_at_spaces_and_breaks_long_words() {
-        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
-        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
-        assert_eq!(wrap("ab cdefghij", 4), ["ab", "cdef", "ghij"]);
-        assert_eq!(wrap("", 4), [""]);
-    }
-
-    #[test]
-    fn narrow_terminal_does_not_panic() {
-        let mut app = demo_app();
-        connect(&mut app);
-        key(&mut app, KeyCode::Char('P'));
-        for (width, height) in [(1, 1), (10, 3), (30, 8)] {
-            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-            terminal.draw(|frame| render(&mut app, frame)).unwrap();
-        }
-    }
-
-    #[test]
-    fn account_ids_are_grouped() {
-        assert_eq!(account("111122223333"), "1111-2222-3333");
-        assert_eq!(account("unknown"), "unknown");
-    }
-}
+mod tests;

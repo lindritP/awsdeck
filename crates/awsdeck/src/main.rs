@@ -8,14 +8,18 @@ mod ui;
 use std::{env, path::PathBuf, sync::Arc};
 
 use awsdeck_core::{
+    audit::ActionLog,
     backend::{AwsBackend, Backend, DemoBackend},
     config::Config,
+    project::Project,
 };
 use clap::Parser;
 use color_eyre::{Result, eyre::eyre};
+use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{
     app::{App, Options},
+    runtime::Runtime,
     tui::Tui,
 };
 
@@ -23,17 +27,25 @@ use crate::{
 #[derive(Debug, Parser)]
 #[command(version, about)]
 struct Cli {
-    /// Show made-up profiles and accounts instead of real ones
+    /// Show a made-up project, profiles and accounts instead of real ones
     #[arg(long)]
     demo: bool,
 
-    /// AWS profile to start with [default: default_profile in the settings, AWS_PROFILE, default]
+    /// AWS profile to start with [default: the project's, default_profile in the settings, AWS_PROFILE, default]
     #[arg(short, long)]
     profile: Option<String>,
 
-    /// AWS region [default: the profile's region]
+    /// AWS region [default: the project's, else the profile's region]
     #[arg(short, long)]
     region: Option<String>,
+
+    /// Project file [default: .awsdeck.toml in this folder or the nearest one above]
+    #[arg(long, conflicts_with = "no_project")]
+    project: Option<PathBuf>,
+
+    /// Ignore any .awsdeck.toml: no dashboard
+    #[arg(long)]
+    no_project: bool,
 
     /// Block every action that would change something in AWS (also AWSDECK_READ_ONLY=1)
     #[arg(long)]
@@ -63,14 +75,32 @@ fn main() -> Result<()> {
             })?),
             None => None,
         };
+    let project = if cli.demo {
+        Some(DemoBackend::project())
+    } else if cli.no_project {
+        None
+    } else {
+        match cli
+            .project
+            .clone()
+            .or_else(|| Project::find(&env::current_dir().ok()?))
+        {
+            Some(path) => Some(Project::load(&path)?),
+            None => None,
+        }
+    };
 
-    let backend: Arc<dyn Backend> = if cli.demo {
+    let (backend, action_log): (Arc<dyn Backend>, _) = if cli.demo {
         config
             .protected_profiles
             .push(DemoBackend::PROTECTED.into());
-        Arc::new(DemoBackend::default())
+        // the demo changes nothing, so it logs nothing
+        (Arc::new(DemoBackend::default()), None)
     } else {
-        Arc::new(AwsBackend::new())
+        (
+            Arc::new(AwsBackend::new()),
+            ActionLog::default_path().map(ActionLog::new),
+        )
     };
     let env_var = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
     let options = Options {
@@ -79,9 +109,7 @@ fn main() -> Result<()> {
             || config.read_only
             || env_var("AWSDECK_READ_ONLY")
                 .is_some_and(|value| !matches!(value.as_str(), "0" | "false" | "no")),
-        profile_arg: cli
-            .profile
-            .or_else(|| cli.demo.then(|| DemoBackend::FIRST_PROFILE.to_owned())),
+        profile_arg: cli.profile,
         region_arg: cli.region,
         env_profile: if cli.demo {
             None
@@ -92,16 +120,22 @@ fn main() -> Result<()> {
         demo: cli.demo,
         theme,
         config,
+        project,
+        now: Timestamp::now(),
+        time_zone: Some(TimeZone::system()),
     };
     let app = App::new(options);
+    let runtime = Runtime {
+        backend,
+        action_log,
+    };
 
-    let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(async {
+    tokio::runtime::Runtime::new()?.block_on(async {
         // Ctrl+C reaches awsdeck as a key; as a signal it only comes while a program like `aws sso login` has the
         // terminal, and then it is meant for that program alone
         tokio::spawn(async { while tokio::signal::ctrl_c().await.is_ok() {} });
         let mut tui = Tui::start()?;
-        let result = runtime::run(app, backend, &mut tui).await;
+        let result = runtime.run(app, &mut tui).await;
         tui.stop()?;
         result
     })

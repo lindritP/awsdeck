@@ -1,15 +1,34 @@
 //! The state of the app and how it changes: `update` takes a message (a key, a mouse click, a result from AWS) and
 //! returns the effects for the runtime to carry out. Nothing in here waits for AWS or draws.
 
+mod confirm;
+mod dashboard;
+mod deploy;
+mod logs;
+
 use awsdeck_core::{
+    audit,
     backend::{BackendError, Identity},
     config::Config,
+    host,
+    model::{
+        BackupJob, CommandRun, Deployment, Health, Host, LogLine, Release, Server, StoredObject,
+        Target,
+    },
     profiles::Profile,
+    project::{Deploy, InstanceSelector, Project},
     regions,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use jiff::{Timestamp, tz::TimeZone};
 use ratatui::layout::{Position, Rect};
 
+pub use self::{
+    confirm::{Confirm, Pending},
+    dashboard::{Dashboard, Section, Tile},
+    deploy::{DeployRun, DeployView},
+    logs::LogsView,
+};
 use crate::{
     picker::{Outcome, Picker, PickerItem},
     theme::{self, Theme},
@@ -17,13 +36,15 @@ use crate::{
 
 const FALLBACK_REGION: &str = "us-east-1";
 /// How long a notice stays in the footer, in ticks of the runtime.
-const NOTICE_TICKS: u16 = 40;
+const NOTICE_TICKS: u16 = 50;
 
 #[derive(Debug)]
 pub enum Msg {
     Key(KeyEvent),
     Mouse(MouseEvent),
-    Tick,
+    Tick {
+        now: Timestamp,
+    },
     Identity {
         generation: u64,
         result: Result<Identity, BackendError>,
@@ -31,6 +52,81 @@ pub enum Msg {
     LoginFinished {
         profile: String,
         result: Result<(), String>,
+    },
+    Fetched {
+        generation: u64,
+        response: Response,
+    },
+    ShellFinished {
+        result: Result<(), String>,
+    },
+    ActionLogFailed(String),
+}
+
+/// What the dashboard asks of the backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    Server {
+        selector: InstanceSelector,
+    },
+    Host {
+        instance_id: String,
+        compose_project: Option<String>,
+    },
+    Health {
+        url: String,
+        expect: Option<String>,
+    },
+    Releases {
+        deploy: Deploy,
+    },
+    Deployments {
+        deploy: Deploy,
+    },
+    S3Backup {
+        bucket: String,
+        prefix: String,
+    },
+    BackupJobs {
+        vault: String,
+    },
+    Logs {
+        instance_id: String,
+        container: String,
+        since: Option<Timestamp>,
+    },
+    StartDeploy {
+        instance_id: String,
+        deploy: Deploy,
+        release: String,
+    },
+    CommandRun {
+        instance_id: String,
+        command_id: String,
+    },
+}
+
+/// The backend's answer to a [`Request`].
+#[derive(Debug)]
+pub enum Response {
+    Server(Result<Server, BackendError>),
+    Host(Result<Host, BackendError>),
+    Health(Health),
+    Releases(Result<Vec<Release>, BackendError>),
+    Deployments(Result<Vec<Deployment>, BackendError>),
+    S3Backup(Result<Option<StoredObject>, BackendError>),
+    BackupJobs(Result<Vec<BackupJob>, BackendError>),
+    Logs {
+        container: String,
+        result: Result<Vec<LogLine>, BackendError>,
+    },
+    DeployStarted {
+        release: String,
+        result: Result<String, BackendError>,
+    },
+    CommandRun {
+        command_id: String,
+        result: Result<CommandRun, BackendError>,
     },
 }
 
@@ -45,6 +141,19 @@ pub enum Effect {
     Login {
         profile: String,
     },
+    Fetch {
+        generation: u64,
+        target: Target,
+        request: Request,
+    },
+    /// A shell on the server, running `command` if given.
+    Shell {
+        target: Target,
+        instance_id: String,
+        command: Option<String>,
+    },
+    /// Write to the action log.
+    Record(audit::Entry),
 }
 
 /// Everything the app starts with, gathered by `main` from the command line, the settings and the environment.
@@ -52,6 +161,7 @@ pub enum Effect {
 pub struct Options {
     pub profiles: Vec<Profile>,
     pub config: Config,
+    pub project: Option<Project>,
     pub profile_arg: Option<String>,
     pub region_arg: Option<String>,
     /// `AWS_PROFILE`
@@ -61,6 +171,9 @@ pub struct Options {
     pub read_only: bool,
     pub demo: bool,
     pub theme: Option<Theme>,
+    pub now: Timestamp,
+    /// For times on screen; UTC if unset.
+    pub time_zone: Option<TimeZone>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +199,14 @@ pub enum Overlay {
     Help,
     /// Asks to log in after the check found an expired SSO session.
     Login,
+    Confirm(Confirm),
+}
+
+#[derive(Debug)]
+pub enum View {
+    Dashboard,
+    Logs(LogsView),
+    Deploy(DeployView),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +229,9 @@ pub struct Areas {
     pub region: Rect,
     pub overlay: Rect,
     pub list: Rect,
+    pub tiles: Vec<(Tile, Rect)>,
+    /// The rows of the container table or the release list.
+    pub rows: Rect,
 }
 
 #[derive(Debug)]
@@ -117,12 +241,17 @@ pub struct App {
     pub demo: bool,
     pub config: Config,
     pub profiles: Vec<Profile>,
+    pub project: Option<Project>,
     pub session: Option<Session>,
+    pub dashboard: Dashboard,
+    pub view: View,
     pub overlay: Option<Overlay>,
     pub notice: Option<Notice>,
-    pub spinner: usize,
     pub should_quit: bool,
     pub areas: Areas,
+    pub now: Timestamp,
+    pub time_zone: TimeZone,
+    tick: u64,
     region_arg: Option<String>,
     env_region: Option<String>,
     generation: u64,
@@ -130,9 +259,14 @@ pub struct App {
 
 impl App {
     pub fn new(options: Options) -> Self {
+        let project_profile = options
+            .project
+            .as_ref()
+            .and_then(|p| p.project.profile.clone());
         let profile = options
             .profile_arg
             .clone()
+            .or(project_profile)
             .or_else(|| options.config.default_profile.clone())
             .or_else(|| options.env_profile.clone())
             .or_else(|| {
@@ -146,21 +280,28 @@ impl App {
             demo: options.demo,
             config: options.config,
             profiles: options.profiles,
+            project: options.project,
             session: None,
+            dashboard: Dashboard::default(),
+            view: View::Dashboard,
             overlay: None,
             notice: None,
-            spinner: 0,
             should_quit: false,
             areas: Areas::default(),
+            now: options.now,
+            time_zone: options.time_zone.unwrap_or(TimeZone::UTC),
+            tick: 0,
             region_arg: options.region_arg,
             env_region: options.env_region,
             generation: 0,
         };
         match profile {
             Some(profile) => {
+                let project_region = app.project.as_ref().and_then(|p| p.project.region.clone());
                 let region = app
                     .region_arg
                     .clone()
+                    .or(project_region)
                     .unwrap_or_else(|| app.region_for(&profile, None));
                 app.session = Some(Session {
                     profile,
@@ -189,17 +330,44 @@ impl App {
         self.profiles.iter().find(|p| p.name == name)
     }
 
+    pub fn spinner(&self) -> usize {
+        self.tick as usize
+    }
+
+    pub fn identity(&self) -> Option<&Identity> {
+        match &self.session.as_ref()?.status {
+            Status::Connected(identity) => Some(identity),
+            _ => None,
+        }
+    }
+
+    /// Where requests go, once the credentials work.
+    pub fn connected_target(&self) -> Option<Target> {
+        let session = self.session.as_ref()?;
+        matches!(session.status, Status::Connected(_)).then(|| Target {
+            profile: session.profile.clone(),
+            region: session.region.clone(),
+        })
+    }
+
+    /// Whether the dashboard has something to show: with a project, once connected or once data arrived.
+    pub fn shows_dashboard(&self) -> bool {
+        self.project.is_some()
+            && (self.identity().is_some() || self.dashboard.server.value.is_some())
+    }
+
     pub fn update(&mut self, msg: Msg) -> Vec<Effect> {
         match msg {
-            Msg::Tick => {
-                self.spinner = self.spinner.wrapping_add(1);
+            Msg::Tick { now } => {
+                self.tick += 1;
+                self.now = now;
                 if let Some(notice) = &mut self.notice {
                     notice.ticks_left = notice.ticks_left.saturating_sub(1);
                     if notice.ticks_left == 0 {
                         self.notice = None;
                     }
                 }
-                vec![]
+                self.poll()
             }
             Msg::Key(key)
                 if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') =>
@@ -209,28 +377,10 @@ impl App {
             }
             Msg::Key(key) => match self.overlay.take() {
                 Some(overlay) => self.on_overlay_key(overlay, key),
-                None => self.on_key(key),
+                None => self.on_view_key(key),
             },
             Msg::Mouse(mouse) => self.on_mouse(mouse),
-            Msg::Identity { generation, result } => {
-                if generation != self.generation {
-                    return vec![];
-                }
-                let Some(session) = &mut self.session else {
-                    return vec![];
-                };
-                session.status = match result {
-                    Ok(identity) => Status::Connected(identity),
-                    Err(BackendError::LoginRequired) => {
-                        if self.overlay.is_none() {
-                            self.overlay = Some(Overlay::Login);
-                        }
-                        Status::LoginRequired
-                    }
-                    Err(error) => Status::Failed(error.to_string()),
-                };
-                vec![]
-            }
+            Msg::Identity { generation, result } => self.on_identity(generation, result),
             Msg::LoginFinished { profile, result } => {
                 let current = self.session.as_ref().is_some_and(|s| s.profile == profile);
                 match result {
@@ -249,28 +399,81 @@ impl App {
                 }
                 vec![]
             }
+            Msg::Fetched {
+                generation,
+                response,
+            } if generation == self.generation => self.on_response(response),
+            Msg::Fetched { .. } => vec![],
+            Msg::ShellFinished { result } => {
+                if let Err(error) = result {
+                    self.notify(NoticeKind::Error, error);
+                }
+                vec![]
+            }
+            Msg::ActionLogFailed(error) => {
+                self.notify(
+                    NoticeKind::Error,
+                    format!("Cannot write the action log: {error}"),
+                );
+                vec![]
+            }
         }
     }
 
-    fn on_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+    fn on_identity(
+        &mut self,
+        generation: u64,
+        result: Result<Identity, BackendError>,
+    ) -> Vec<Effect> {
+        if generation != self.generation {
+            return vec![];
+        }
+        let Some(session) = &mut self.session else {
+            return vec![];
+        };
+        match result {
+            Ok(identity) => {
+                session.status = Status::Connected(identity);
+                self.dashboard.reschedule();
+                return self.poll();
+            }
+            Err(BackendError::LoginRequired) => {
+                session.status = Status::LoginRequired;
+                if self.overlay.is_none() {
+                    self.overlay = Some(Overlay::Login);
+                }
+            }
+            Err(error) => session.status = Status::Failed(error.to_string()),
+        }
+        vec![]
+    }
+
+    /// Keys that work everywhere; `None` if the key is not one of them.
+    fn on_global_key(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
         match key.code {
-            KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Char('?') => self.overlay = Some(Overlay::Help),
             KeyCode::Char('P') => self.overlay = Some(Overlay::Profiles(self.profile_picker())),
             KeyCode::Char('R') => self.overlay = Some(Overlay::Regions(self.region_picker())),
-            KeyCode::Char('r') => return self.check(),
+            KeyCode::Char('r') => return Some(self.check()),
             KeyCode::Char('l') => {
-                if let Some(profile) = self.session.as_ref().map(|s| s.profile.clone()) {
-                    return self.login(profile);
-                }
+                let profile = self.session.as_ref()?.profile.clone();
+                return Some(self.login(profile));
             }
             KeyCode::Char('T') => {
                 self.theme = theme::next(&self.theme);
                 self.notify(NoticeKind::Info, format!("Theme: {}", self.theme.name));
             }
-            _ => {}
+            _ => return None,
         }
-        vec![]
+        Some(vec![])
+    }
+
+    fn on_view_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        match std::mem::replace(&mut self.view, View::Dashboard) {
+            View::Dashboard => self.on_dashboard_key(key),
+            View::Logs(logs) => self.on_logs_key(logs, key),
+            View::Deploy(deploy) => self.on_deploy_key(deploy, key),
+        }
     }
 
     /// The overlay has been taken out of `self.overlay`; put it back unless the key closes it.
@@ -292,6 +495,14 @@ impl App {
                     vec![]
                 }
             },
+            Overlay::Confirm(mut confirm) => match confirm.on_key(key) {
+                confirm::Outcome::Accepted => self.accept(confirm.action),
+                confirm::Outcome::Cancelled => vec![],
+                confirm::Outcome::Open => {
+                    self.overlay = Some(Overlay::Confirm(confirm));
+                    vec![]
+                }
+            },
             Overlay::Profiles(mut picker) => {
                 let outcome = picker.on_key(key);
                 self.on_picker_outcome(Overlay::Profiles(picker), outcome)
@@ -300,6 +511,12 @@ impl App {
                 let outcome = picker.on_key(key);
                 self.on_picker_outcome(Overlay::Regions(picker), outcome)
             }
+        }
+    }
+
+    fn accept(&mut self, action: Pending) -> Vec<Effect> {
+        match action {
+            Pending::Deploy { release } => self.redeploy(release),
         }
     }
 
@@ -348,7 +565,19 @@ impl App {
                 self.overlay = Some(Overlay::Regions(self.region_picker()));
                 vec![]
             }
-            None => vec![],
+            None => match std::mem::replace(&mut self.view, View::Dashboard) {
+                View::Dashboard => self.on_dashboard_mouse(mouse),
+                View::Logs(mut logs) => {
+                    match mouse.kind {
+                        MouseEventKind::ScrollUp => logs.scroll_by(3),
+                        MouseEventKind::ScrollDown => logs.scroll_by(-3),
+                        _ => {}
+                    }
+                    self.view = View::Logs(logs);
+                    vec![]
+                }
+                View::Deploy(deploy) => self.on_deploy_mouse(deploy, mouse),
+            },
         }
     }
 
@@ -376,6 +605,7 @@ impl App {
             region,
             status: Status::Checking,
         });
+        self.reset_dashboard();
         self.check()
     }
 
@@ -383,10 +613,21 @@ impl App {
         match &mut self.session {
             Some(session) => {
                 session.region = region;
+                self.reset_dashboard();
                 self.check()
             }
             None => vec![],
         }
+    }
+
+    /// Another account or region: nothing of the old dashboard is true any more.
+    fn reset_dashboard(&mut self) {
+        let focus = self.dashboard.focus;
+        self.dashboard = Dashboard {
+            focus,
+            ..Dashboard::default()
+        };
+        self.view = View::Dashboard;
     }
 
     /// The profile's own region, else the configured one, else the one in use (or the environment's).
@@ -405,6 +646,8 @@ impl App {
         };
         self.generation += 1;
         session.status = Status::Checking;
+        // answers to the old generation are ignored, so nothing is loading any more
+        self.dashboard.reschedule();
         vec![Effect::CheckIdentity {
             generation: self.generation,
             profile: session.profile.clone(),
@@ -417,6 +660,65 @@ impl App {
             session.status = Status::LoggingIn;
         }
         vec![Effect::Login { profile }]
+    }
+
+    /// Unpacks a backend result; an expired session asks for a login.
+    fn outcome<T>(&mut self, result: Result<T, BackendError>) -> Result<T, String> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(BackendError::LoginRequired) => {
+                if let Some(session) = &mut self.session {
+                    session.status = Status::LoginRequired;
+                }
+                if self.overlay.is_none() {
+                    self.overlay = Some(Overlay::Login);
+                }
+                Err(BackendError::LoginRequired.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// A shell on the server, or in `container` on it.
+    fn open_shell(&mut self, container: Option<&str>) -> Vec<Effect> {
+        if self.read_only {
+            self.notify(
+                NoticeKind::Error,
+                "Read-only mode: no shell on the server".into(),
+            );
+            return vec![];
+        }
+        let (Some(target), Some(server)) = (
+            self.connected_target(),
+            self.dashboard.server.value.as_ref(),
+        ) else {
+            self.notify(NoticeKind::Error, "The server is not known yet".into());
+            return vec![];
+        };
+        let instance_id = server.instance_id.clone();
+        let run_as = self
+            .project
+            .as_ref()
+            .and_then(|p| p.server.as_ref()?.run_as.clone());
+        let command = match (container, run_as) {
+            (Some(name), _) if host::is_safe_name(name) => {
+                Some(format!("sudo docker exec -it {name} sh"))
+            }
+            (Some(name), _) => {
+                self.notify(
+                    NoticeKind::Error,
+                    format!("Unexpected container name {name:?}"),
+                );
+                return vec![];
+            }
+            (None, Some(user)) if host::is_safe_name(&user) => Some(format!("sudo -iu {user}")),
+            (None, _) => None,
+        };
+        vec![Effect::Shell {
+            target,
+            instance_id,
+            command,
+        }]
     }
 
     fn notify(&mut self, kind: NoticeKind, text: String) {
@@ -469,291 +771,4 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
-    use awsdeck_core::profiles::ProfileKind;
-
-    use super::*;
-
-    fn profiles() -> Vec<Profile> {
-        let profile = |name: &str, kind, region: Option<&str>| Profile {
-            name: name.into(),
-            kind,
-            region: region.map(Into::into),
-        };
-        vec![
-            profile("default", ProfileKind::Static, None),
-            profile("prod", ProfileKind::Sso, Some("eu-central-1")),
-            profile("staging", ProfileKind::Sso, Some("eu-west-1")),
-        ]
-    }
-
-    fn app(options: Options) -> App {
-        App::new(Options {
-            profiles: profiles(),
-            ..options
-        })
-    }
-
-    fn key(app: &mut App, code: KeyCode) -> Vec<Effect> {
-        app.update(Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)))
-    }
-
-    fn keys(app: &mut App, text: &str) -> Vec<Effect> {
-        text.chars()
-            .flat_map(|c| key(app, KeyCode::Char(c)))
-            .collect()
-    }
-
-    fn check(generation: u64, profile: &str, region: &str) -> Effect {
-        Effect::CheckIdentity {
-            generation,
-            profile: profile.into(),
-            region: region.into(),
-        }
-    }
-
-    fn identity() -> Identity {
-        Identity {
-            account: "111122223333".into(),
-            arn: "arn:aws:sts::111122223333:assumed-role/Admin/me".into(),
-        }
-    }
-
-    fn session(app: &App) -> &Session {
-        app.session.as_ref().unwrap()
-    }
-
-    #[test]
-    fn starts_with_the_profile_from_the_command_line_first() {
-        let mut app = app(Options {
-            profile_arg: Some("staging".into()),
-            config: Config {
-                default_profile: Some("prod".into()),
-                ..Config::default()
-            },
-            env_profile: Some("default".into()),
-            ..Options::default()
-        });
-        assert_eq!(app.start(), [check(1, "staging", "eu-west-1")]);
-    }
-
-    #[test]
-    fn then_the_settings_then_aws_profile_then_default() {
-        let from_config = app(Options {
-            config: Config {
-                default_profile: Some("prod".into()),
-                ..Config::default()
-            },
-            env_profile: Some("staging".into()),
-            ..Options::default()
-        });
-        assert_eq!(session(&from_config).profile, "prod");
-
-        let from_env = app(Options {
-            env_profile: Some("staging".into()),
-            ..Options::default()
-        });
-        assert_eq!(session(&from_env).profile, "staging");
-
-        assert_eq!(session(&app(Options::default())).profile, "default");
-    }
-
-    #[test]
-    fn region_from_the_command_line_beats_the_profile() {
-        let app = app(Options {
-            profile_arg: Some("prod".into()),
-            region_arg: Some("us-west-2".into()),
-            ..Options::default()
-        });
-        assert_eq!(session(&app).region, "us-west-2");
-    }
-
-    #[test]
-    fn profile_without_region_falls_back() {
-        let app_with_env = app(Options {
-            env_region: Some("ap-south-1".into()),
-            ..Options::default()
-        });
-        assert_eq!(session(&app_with_env).region, "ap-south-1");
-        assert_eq!(session(&app(Options::default())).region, FALLBACK_REGION);
-    }
-
-    #[test]
-    fn without_a_usable_profile_the_picker_opens() {
-        let app = App::new(Options {
-            profiles: profiles()[1..].to_vec(),
-            ..Options::default()
-        });
-        assert!(app.session.is_none());
-        assert!(matches!(app.overlay, Some(Overlay::Profiles(_))));
-    }
-
-    #[test]
-    fn shows_the_identity_of_the_latest_check_only() {
-        let mut app = app(Options::default());
-        app.start();
-        key(&mut app, KeyCode::Char('r'));
-        app.update(Msg::Identity {
-            generation: 1,
-            result: Err(BackendError::Other("stale".into())),
-        });
-        assert_eq!(session(&app).status, Status::Checking);
-        app.update(Msg::Identity {
-            generation: 2,
-            result: Ok(identity()),
-        });
-        assert_eq!(session(&app).status, Status::Connected(identity()));
-    }
-
-    #[test]
-    fn expired_sso_asks_to_log_in_and_checks_again_afterwards() {
-        let mut app = app(Options {
-            profile_arg: Some("prod".into()),
-            ..Options::default()
-        });
-        app.start();
-        app.update(Msg::Identity {
-            generation: 1,
-            result: Err(BackendError::LoginRequired),
-        });
-        assert!(matches!(app.overlay, Some(Overlay::Login)));
-
-        let effects = key(&mut app, KeyCode::Enter);
-        assert_eq!(
-            effects,
-            [Effect::Login {
-                profile: "prod".into()
-            }]
-        );
-        assert!(app.overlay.is_none());
-        assert_eq!(session(&app).status, Status::LoggingIn);
-
-        let effects = app.update(Msg::LoginFinished {
-            profile: "prod".into(),
-            result: Ok(()),
-        });
-        assert_eq!(effects, [check(2, "prod", "eu-central-1")]);
-    }
-
-    #[test]
-    fn failed_login_leaves_the_session_waiting_for_a_login() {
-        let mut app = app(Options::default());
-        app.start();
-        key(&mut app, KeyCode::Char('l'));
-        app.update(Msg::LoginFinished {
-            profile: "default".into(),
-            result: Err("aws not found".into()),
-        });
-        assert_eq!(session(&app).status, Status::LoginRequired);
-        assert_eq!(app.notice.as_ref().unwrap().kind, NoticeKind::Error);
-    }
-
-    #[test]
-    fn choosing_a_profile_switches_to_its_region() {
-        let mut app = app(Options::default());
-        app.start();
-        key(&mut app, KeyCode::Char('P'));
-        let effects = keys(&mut app, "/stag");
-        assert!(effects.is_empty());
-        let effects = key(&mut app, KeyCode::Enter);
-        assert_eq!(effects, [check(2, "staging", "eu-west-1")]);
-        assert!(app.overlay.is_none());
-    }
-
-    #[test]
-    fn l_in_the_profile_picker_logs_in_with_the_highlighted_profile() {
-        let mut app = app(Options::default());
-        app.start();
-        key(&mut app, KeyCode::Char('P'));
-        key(&mut app, KeyCode::Down);
-        let effects = key(&mut app, KeyCode::Char('l'));
-        assert_eq!(
-            effects,
-            [Effect::Login {
-                profile: "prod".into()
-            }]
-        );
-        assert!(matches!(app.overlay, Some(Overlay::Profiles(_))));
-        // the current session is not the one logging in
-        assert_eq!(session(&app).status, Status::Checking);
-    }
-
-    #[test]
-    fn choosing_a_region_checks_again() {
-        let mut app = app(Options::default());
-        app.start();
-        key(&mut app, KeyCode::Char('R'));
-        keys(&mut app, "/frankfurt");
-        let effects = key(&mut app, KeyCode::Enter);
-        assert_eq!(effects, [check(2, "default", "eu-central-1")]);
-    }
-
-    #[test]
-    fn escape_closes_overlays() {
-        let mut app = app(Options::default());
-        for open in ['P', 'R', '?'] {
-            key(&mut app, KeyCode::Char(open));
-            assert!(app.overlay.is_some());
-            key(&mut app, KeyCode::Esc);
-            assert!(app.overlay.is_none(), "{open}");
-        }
-    }
-
-    #[test]
-    fn q_quits_but_not_inside_a_filter() {
-        let mut app = app(Options::default());
-        key(&mut app, KeyCode::Char('P'));
-        keys(&mut app, "/q");
-        assert!(!app.should_quit);
-        key(&mut app, KeyCode::Esc);
-        key(&mut app, KeyCode::Esc);
-        key(&mut app, KeyCode::Char('q'));
-        assert!(app.should_quit);
-    }
-
-    #[test]
-    fn ctrl_c_always_quits() {
-        let mut app = app(Options::default());
-        key(&mut app, KeyCode::Char('P'));
-        keys(&mut app, "/");
-        app.update(Msg::Key(KeyEvent::new(
-            KeyCode::Char('c'),
-            KeyModifiers::CONTROL,
-        )));
-        assert!(app.should_quit);
-    }
-
-    #[test]
-    fn notices_disappear_after_a_while() {
-        let mut app = app(Options::default());
-        key(&mut app, KeyCode::Char('T'));
-        assert_eq!(app.theme.name, "catppuccin");
-        assert!(app.notice.is_some());
-        for _ in 0..NOTICE_TICKS {
-            app.update(Msg::Tick);
-        }
-        assert!(app.notice.is_none());
-    }
-
-    #[test]
-    fn clicks_on_the_header_open_the_pickers() {
-        let mut app = app(Options::default());
-        app.areas.profile = Rect::new(10, 0, 8, 1);
-        app.areas.region = Rect::new(20, 0, 12, 1);
-        let click = |column| {
-            Msg::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column,
-                row: 0,
-                modifiers: KeyModifiers::NONE,
-            })
-        };
-        app.update(click(12));
-        assert!(matches!(app.overlay, Some(Overlay::Profiles(_))));
-        app.areas.overlay = Rect::new(30, 5, 20, 10);
-        app.update(click(0));
-        assert!(app.overlay.is_none());
-        app.update(click(25));
-        assert!(matches!(app.overlay, Some(Overlay::Regions(_))));
-    }
-}
+pub(crate) mod tests;

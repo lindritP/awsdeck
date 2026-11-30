@@ -1,21 +1,21 @@
 ---
-source: crates/awsdeck/src/ui.rs
+source: crates/awsdeck/src/ui/tests.rs
 expression: draw(&mut app)
 ---
-" awsdeck  profile acme-prod  region eu-central-1                        PROTECTED   DEMO  "
-"                                                                                          "
+" awsdeck  profile acme-prod  region eu-central-1  ● login required      PROTECTED   DEMO  "
 "                                                                                          "
 "                                                                                          "
 "                                                                                          "
 "  ╭ Session ───────────────────────────────────────────────────────────────────────────╮  "
-"  │      ╭ Login required ──────────────────────────────────────────────────────╮      │  "
-"  │  Prof│                                                                      │      │  "
-"  │  Regi│  The SSO session of acme-prod has expired or was never started.      │      │  "
-"  │  Acco│                                                                      │      │  "
-"  │  Iden│  enter  log in with the AWS CLI (opens your browser)                 │      │  "
-"  │  Stat│  P      choose another profile                                       │      │  "
-"  │      │  esc    not now                                                      │      │  "
-"  │  The │                                                                      │      │  "
+"  │                                                                                    │  "
+"  │  Prof╭ Login required ──────────────────────────────────────────────────────╮      │  "
+"  │  Regi│                                                                      │      │  "
+"  │  Acco│  The SSO session of acme-prod has expired or was never started.      │      │  "
+"  │  Iden│                                                                      │      │  "
+"  │  Stat│  enter  log in with the AWS CLI (opens your browser)                 │      │  "
+"  │      │  P      choose another profile                                       │      │  "
+"  │  Proj│  esc    not now                                                      │d     │  "
+"  │      │                                                                      │      │  "
 "  │      ╰──────────────────────────────────────────────────────────────────────╯      │  "
 "  ╰────────────────────────────────────────────────────────────────────────────────────╯  "
 "                                                                                          "

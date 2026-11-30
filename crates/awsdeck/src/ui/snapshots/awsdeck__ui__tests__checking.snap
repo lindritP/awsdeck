@@ -1,9 +1,8 @@
 ---
-source: crates/awsdeck/src/ui.rs
+source: crates/awsdeck/src/ui/tests.rs
 expression: draw(&mut demo_app())
 ---
-" awsdeck  profile acme-prod  region eu-central-1                        PROTECTED   DEMO  "
-"                                                                                          "
+" awsdeck  profile acme-prod  region eu-central-1  ⠋                     PROTECTED   DEMO  "
 "                                                                                          "
 "                                                                                          "
 "                                                                                          "
@@ -15,7 +14,8 @@ expression: draw(&mut demo_app())
 "  │  Identity  —                                                                       │  "
 "  │  Status    ⠋ checking credentials…                                                 │  "
 "  │                                                                                    │  "
-"  │  The project dashboard arrives with v0.2.                                          │  "
+"  │  Project   none: put a .awsdeck.toml into the project's folder for a dashboard     │  "
+"  │            (see the README).                                                       │  "
 "  │                                                                                    │  "
 "  ╰────────────────────────────────────────────────────────────────────────────────────╯  "
 "                                                                                          "

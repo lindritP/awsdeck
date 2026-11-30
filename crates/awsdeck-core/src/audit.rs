@@ -47,6 +47,12 @@ impl Entry {
         self
     }
 
+    /// `ok: <detail>`, e.g. the ID of the started command.
+    pub fn succeeded_with(mut self, detail: &str) -> Self {
+        self.outcome = format!("ok: {detail}");
+        self
+    }
+
     pub fn failed(mut self, reason: &str) -> Self {
         self.outcome = format!("failed: {reason}");
         self
