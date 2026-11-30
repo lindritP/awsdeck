@@ -680,6 +680,45 @@ pub const KINDS: &[KindInfo] = &[
         enter: None,
         paid: true,
     },
+    KindInfo {
+        kind: Kind::TagKeys,
+        service: "Tags",
+        title: "Keys",
+        aliases: &["tag", "tags"],
+        columns: &[fill("KEY")],
+        top_level: true,
+        refresh_secs: Some(300),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::TagValues,
+        service: "Tags",
+        title: "Values",
+        aliases: &["tag-values"],
+        columns: &[fill("VALUE")],
+        top_level: false,
+        refresh_secs: Some(300),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::TaggedResources,
+        service: "Tags",
+        title: "Resources",
+        aliases: &["tagged"],
+        columns: &[
+            fill("NAME"),
+            column("SERVICE", 10),
+            column("TYPE", 18),
+            column("VALUE", 16),
+            fill("ARN"),
+        ],
+        top_level: false,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
 ];
 
 pub fn info(kind: Kind) -> &'static KindInfo {
@@ -735,14 +774,20 @@ pub fn singular(title: &str) -> String {
 }
 
 /// What an empty list says.
-pub fn nothing_here(kind: Kind) -> String {
-    match kind {
+pub fn nothing_here(kind: Kind, scope: &Scope) -> String {
+    match (kind, scope) {
+        (Kind::CostServices, Scope::Tag { key, .. }) => format!(
+            "no costs here: costs per tag need {key} activated as a cost allocation tag in the Billing console"
+        ),
+        (Kind::TaggedResources, _) => "no resources with this tag in this region".into(),
+        _ => match kind {
         Kind::CostTags => {
             "no active cost allocation tags: activate them in the Billing console under Cost allocation tags"
                 .into()
         }
-        Kind::CostMonths | Kind::CostServices | Kind::CostTagValues => "no costs here".into(),
-        _ => format!("no {} here", info(kind).title.to_lowercase()),
+            Kind::CostMonths | Kind::CostServices | Kind::CostTagValues => "no costs here".into(),
+            _ => format!("no {} here", info(kind).title.to_lowercase()),
+        },
     }
 }
 
@@ -951,6 +996,12 @@ pub fn raw_command(kind: Kind, scope: &Scope, item: &Item) -> Option<Vec<String>
             &item.id,
         ],
         (Kind::BackupJobs, _) => vec!["backup", "describe-backup-job", "--backup-job-id", &item.id],
+        (Kind::TaggedResources, _) => vec![
+            "resourcegroupstaggingapi",
+            "get-resources",
+            "--resource-arn-list",
+            &item.id,
+        ],
         // every Cost Explorer request costs a cent: no raw JSON on a keypress
         _ => return None,
     };
@@ -1231,6 +1282,9 @@ pub fn actions(kind: Kind, scope: &Scope, item: &Item) -> Vec<ActionSpec> {
             vec![ActionSpec::new(Action::BackupNow, "back up now", Effect::Api).risk(Risk::Change)]
         }
         Kind::CostMonths | Kind::CostServices | Kind::CostTags | Kind::CostTagValues => vec![],
+        Kind::TagKeys | Kind::TagValues | Kind::TaggedResources => vec![
+            ActionSpec::new(Action::Costs, "costs (Cost Explorer, 1 ¢)", Effect::View).key('$'),
+        ],
     };
     actions.push(copy);
     actions

@@ -12,6 +12,7 @@ pub mod rds;
 pub mod route53;
 pub mod s3;
 pub mod ssm;
+pub mod tags;
 
 use aws_smithy_types::DateTime;
 use jiff::Timestamp;

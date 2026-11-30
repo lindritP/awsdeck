@@ -19,4 +19,4 @@ expression: draw(&mut app)
 "│                                                                                                                      │"
 "│                                                                                                                      │"
 "╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
-" d details  a actions  l logs  s shell  / filter  o sort  esc back                                                      "
+" d details  a actions  l logs  s shell  space mark  / filter  o sort  esc back                                          "

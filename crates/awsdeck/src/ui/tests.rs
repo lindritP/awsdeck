@@ -52,29 +52,56 @@ fn keys(app: &mut App, text: &str) {
     }
 }
 
-/// Answers every list request, as the runtime would with the demo backend.
+/// Answers every list and details request, as the runtime would with the demo backend.
 fn answer(app: &mut App, effects: Vec<crate::app::Effect>) {
     for effect in effects {
-        if let crate::app::Effect::Fetch {
+        let crate::app::Effect::Fetch {
             generation,
             view,
             request,
             ..
         } = effect
-            && let crate::app::Request::List { kind, scope, .. } = *request
-        {
-            let next = app.update(Msg::Fetched {
-                generation,
-                view,
-                response: Box::new(Response::List {
-                    kind,
-                    continued: false,
-                    result: Ok(demo_page(kind, &scope)),
-                }),
-            });
-            answer(app, next);
-        }
+        else {
+            continue;
+        };
+        let response = match *request {
+            crate::app::Request::List { kind, scope, .. } => Response::List {
+                kind,
+                continued: false,
+                result: Ok(demo_page(kind, &scope)),
+            },
+            crate::app::Request::Describe { kind, scope, item } => Response::Describe {
+                result: demo_details(kind, &scope, &item),
+                id: item.id,
+            },
+            _ => continue,
+        };
+        let next = app.update(Msg::Fetched {
+            generation,
+            view,
+            response: Box::new(response),
+        });
+        answer(app, next);
     }
+}
+
+fn demo_details(
+    kind: Kind,
+    scope: &Scope,
+    item: &awsdeck_core::resource::Item,
+) -> Result<Details, BackendError> {
+    use awsdeck_core::backend::Backend;
+    let target = awsdeck_core::model::Target {
+        profile: "acme-prod".into(),
+        region: "eu-central-1".into(),
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(
+            awsdeck_core::backend::DemoBackend::fixed(now()).describe(&target, kind, scope, item),
+        )
 }
 
 /// Connected, the start page loaded.
@@ -182,20 +209,23 @@ fn details() {
     app.update(Msg::Fetched {
         generation: 1,
         view,
-        response: Box::new(Response::Describe(Ok(Details {
-            sections: vec![
-                Section::new("Instance")
-                    .field("ID", "i-0a1b2c3d4e5f60001")
-                    .field("State", "running")
-                    .field("Type", "t4g.small"),
-                Section::new("Network")
-                    .field("Public IP", "203.0.113.10")
-                    .field(
-                        "Security groups",
-                        "shop-web (sg-0web00000000001), ssm-only (sg-0ssm00000000003)",
-                    ),
-            ],
-        }))),
+        response: Box::new(Response::Describe {
+            id: "i-0a1b2c3d4e5f60001".into(),
+            result: Ok(Details {
+                sections: vec![
+                    Section::new("Instance")
+                        .field("ID", "i-0a1b2c3d4e5f60001")
+                        .field("State", "running")
+                        .field("Type", "t4g.small"),
+                    Section::new("Network")
+                        .field("Public IP", "203.0.113.10")
+                        .field(
+                            "Security groups",
+                            "shop-web (sg-0web00000000001), ssm-only (sg-0ssm00000000003)",
+                        ),
+                ],
+            }),
+        }),
     });
     insta::assert_snapshot!("details", draw_sized(&mut app, 100, 16));
     keys(&mut app, "J");
@@ -517,7 +547,10 @@ fn policy_document_keeps_its_indentation() {
     app.update(Msg::Fetched {
         generation: 1,
         view,
-        response: Box::new(Response::Describe(described)),
+        response: Box::new(Response::Describe {
+            id: item.id.clone(),
+            result: described,
+        }),
     });
     insta::assert_snapshot!(draw_sized(&mut app, 100, 34));
 }
@@ -565,4 +598,27 @@ fn costs_of_a_month_by_service() {
     key(&mut app, KeyCode::Char('j'));
     drill(&mut app);
     insta::assert_snapshot!(draw(&mut app));
+}
+
+// ---------- 0.6: tags across services, compare ----------
+
+#[test]
+fn everything_with_a_tag() {
+    let mut app = connected();
+    let effects = app.run_command("tag Project=acme-shop").unwrap();
+    answer(&mut app, effects);
+    insta::assert_snapshot!(draw_sized(&mut app, 120, 24));
+}
+
+#[test]
+fn a_marked_resource_and_the_comparison() {
+    let mut app = list("ec2");
+    key(&mut app, KeyCode::Char(' '));
+    key(&mut app, KeyCode::Char('j'));
+    insta::assert_snapshot!("marked", draw(&mut app));
+    let effects = key(&mut app, KeyCode::Char('='));
+    answer(&mut app, effects);
+    insta::assert_snapshot!("compare", draw_sized(&mut app, 120, 20));
+    key(&mut app, KeyCode::Char('D'));
+    insta::assert_snapshot!("compare_differences", draw_sized(&mut app, 120, 14));
 }

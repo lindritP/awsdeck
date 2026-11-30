@@ -1077,3 +1077,91 @@ fn another_region_keeps_the_list_but_not_its_items() {
     assert_eq!(top_list(&app).kind, Kind::Ec2Instances);
     assert!(top_list(&app).items.is_empty());
 }
+
+#[test]
+fn a_tag_shows_a_whole_project_and_leads_to_each_resource() {
+    let mut app = connected(Options::default());
+    let effects = app.run_command("tag Project=acme-shop").unwrap();
+    assert_eq!(
+        list_requests(&effects),
+        [(
+            Kind::TaggedResources,
+            Scope::Tag {
+                key: "Project".into(),
+                value: Some("acme-shop".into())
+            },
+            None
+        )]
+    );
+    answer(&mut app, &effects);
+    assert!(
+        top_list(&app).items.len() > 10,
+        "resources of every service"
+    );
+    // the first one is an instance: its own list opens, filtered to it
+    let effects = key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        list_requests(&effects),
+        [(Kind::Ec2Instances, Scope::Region, None)]
+    );
+    assert_eq!(top_list(&app).filter, "i-0a1b2c3d4e5f60001");
+
+    let effects = app.run_command("tag Project").unwrap();
+    assert_eq!(
+        list_requests(&effects),
+        [(Kind::TagValues, Scope::TagKey("Project".into()), None)]
+    );
+    assert!(app.run_command("tag =x").is_err());
+}
+
+#[test]
+fn the_costs_of_a_tag_value_per_service() {
+    let mut app = connected(Options::default());
+    let effects = app.run_command("tag Project").unwrap();
+    answer(&mut app, &effects);
+    let effects = keys(&mut app, "$");
+    assert_eq!(
+        list_requests(&effects),
+        [(
+            Kind::CostServices,
+            Scope::Tag {
+                key: "Project".into(),
+                value: Some("acme-shop".into())
+            },
+            None
+        )]
+    );
+}
+
+#[test]
+fn marking_and_comparing() {
+    let mut app = instances(Options::default());
+    assert!(keys(&mut app, "=").is_empty());
+    assert!(app.notice.as_ref().unwrap().text.contains("Mark one"));
+    keys(&mut app, " ");
+    assert_eq!(
+        app.marked.as_ref().map(|m| m.item.id.as_str()),
+        Some("i-0a1b2c3d4e5f60001")
+    );
+    assert!(keys(&mut app, "=").is_empty(), "not with itself");
+    key(&mut app, KeyCode::Char('j'));
+    let effects = keys(&mut app, "=");
+    let ids: Vec<String> = requests(&effects)
+        .into_iter()
+        .filter_map(|(_, request)| match request {
+            Request::Describe { item, .. } => Some(item.id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, ["i-0a1b2c3d4e5f60001", "i-0a1b2c3d4e5f60002"]);
+    assert!(matches!(app.view(), View::Compare(_)));
+    // another kind cannot be compared with the marked instance
+    key(&mut app, KeyCode::Esc);
+    let effects = app.run_command("s3").unwrap();
+    answer(&mut app, &effects);
+    assert!(keys(&mut app, "=").is_empty());
+    assert!(app.notice.as_ref().unwrap().text.contains("is marked"));
+    // a new account forgets the mark
+    app.run_command("profile staging").unwrap();
+    assert_eq!(app.marked, None);
+}

@@ -64,7 +64,7 @@ crates/awsdeck/          the TUI
 | 0.3 | CI on Linux only for pushes. Dashboard removed. The browser: service list, `:` commands, filter, sorting, drill-down, details with raw JSON, action menu, input forms, paging. EC2 and S3 with all their actions | done |
 | 0.4 | Lambda, CloudWatch Logs (events, filter patterns, Live Tail), ECR, SSM (parameters, documents, Run Command history) | done |
 | 0.5 | IAM, RDS, ECS, Route 53, AWS Backup, Cost Explorer | done |
-| 0.6 | Tag views with costs per tag, compare, polish and speed | `:tag Project=…` shows a whole project |
+| 0.6 | Tag views with costs per tag, compare, polish and speed | done; nothing was measured slow, so speed waits for a case |
 | 1.0 | README with GIF, Homebrew, crates.io | `brew install lindritP/tap/awsdeck` works |
 
 ## Decisions of 0.5
@@ -88,6 +88,22 @@ crates/awsdeck/          the TUI
   inside quotes belong to the value.
 - **AWS Backup**: "back up now" starts a job for the resource of a recovery point or job, into the same vault with
   the same IAM role.
+
+## Decisions of 0.6
+
+- **Tags** come from the Resource Groups Tagging API (free): `:tag` → keys → values → resources, or straight
+  `:tag Key=value`. A resource leads to its own list, filtered to its ID (`tags::locate` maps ARNs to kinds);
+  resources awsdeck has no list for (AMIs, snapshots, VPCs, …) are shown but lead nowhere. Global resources (IAM,
+  Route 53) are found only in us-east-1, as the API works per region.
+- **Costs per tag**: `$` on a tag key opens the costs per value, on a value (or the resources of a value) the costs
+  per service of that value in the current month, with the month before. Both are Cost Explorer lists, so paid and
+  cached; a tag value in the cost lists leads to its resources. Costs need the tag activated as a cost allocation
+  tag.
+- **Compare**: `space` marks one resource (`◆`), `=` compares it with the selected one of the same kind: both
+  details side by side, differing fields in the warning colour, `D` shows only those. The mark stays until it is
+  removed or the account or region changes, so one resource can be compared with several.
+- **Polish**: JSON (policy documents, raw JSON, outputs) is indented, wrapped and coloured everywhere; a `Deny` is
+  red.
 
 ## Testing
 

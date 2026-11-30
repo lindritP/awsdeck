@@ -22,7 +22,7 @@ use crate::{
     profiles::{self, Profile, ProfileKind},
     resource::{Action, Cell, Details, Item, Kind, Page, Scope, Tone},
     services::{
-        backup, cell_details, costs, ec2, ecr, ecs, iam, lambda, logs, rds, route53, s3, ssm,
+        backup, cell_details, costs, ec2, ecr, ecs, iam, lambda, logs, rds, route53, s3, ssm, tags,
     },
 };
 
@@ -131,6 +131,10 @@ impl AwsBackend {
 
     async fn backup(&self, target: &Target) -> aws_sdk_backup::Client {
         aws_sdk_backup::Client::new(&self.config(target).await)
+    }
+
+    async fn tagging(&self, target: &Target) -> aws_sdk_resourcegroupstagging::Client {
+        aws_sdk_resourcegroupstagging::Client::new(&self.config(target).await)
     }
 
     /// Cost Explorer has a single endpoint, in us-east-1.
@@ -396,6 +400,13 @@ impl Backend for AwsBackend {
                 backup::recovery_points(&self.backup(&target).await, scope, token, &errors).await
             }
             Kind::BackupJobs => backup::jobs(&self.backup(&target).await, token, &errors).await,
+            Kind::TagKeys => tags::keys(&self.tagging(&target).await, token, &errors).await,
+            Kind::TagValues => {
+                tags::values(&self.tagging(&target).await, scope, token, &errors).await
+            }
+            Kind::TaggedResources => {
+                tags::resources(&self.tagging(&target).await, scope, token, &errors).await
+            }
             Kind::CostMonths | Kind::CostServices | Kind::CostTags | Kind::CostTagValues => {
                 costs::list(
                     &self.cost_explorer(&target).await,
@@ -432,7 +443,10 @@ impl Backend for AwsBackend {
             | Kind::CostMonths
             | Kind::CostServices
             | Kind::CostTags
-            | Kind::CostTagValues => Ok(cell_details(kind, item)),
+            | Kind::CostTagValues
+            | Kind::TagKeys
+            | Kind::TagValues
+            | Kind::TaggedResources => Ok(cell_details(kind, item)),
             Kind::IamUsers
             | Kind::IamRoles
             | Kind::IamPolicies
@@ -652,9 +666,15 @@ impl Backend for AwsBackend {
                 )
                 .await
             }
-            Kind::CostMonths | Kind::CostServices | Kind::CostTags | Kind::CostTagValues => Err(
-                BackendError::Other(format!("{action:?} is not possible for costs")),
-            ),
+            Kind::CostMonths
+            | Kind::CostServices
+            | Kind::CostTags
+            | Kind::CostTagValues
+            | Kind::TagKeys
+            | Kind::TagValues
+            | Kind::TaggedResources => Err(BackendError::Other(format!(
+                "{action:?} is not possible for {kind:?}"
+            ))),
             Kind::Ec2Instances
             | Kind::Ec2Volumes
             | Kind::Ec2Addresses

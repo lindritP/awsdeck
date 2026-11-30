@@ -21,6 +21,7 @@ aws-sdk-ecs.workspace = true
 aws-sdk-iam.workspace = true
 aws-sdk-lambda.workspace = true
 aws-sdk-rds.workspace = true
+aws-sdk-resourcegroupstagging.workspace = true
 aws-sdk-route53.workspace = true
 aws-sdk-s3.workspace = true
 aws-sdk-ssm.workspace = true

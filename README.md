@@ -3,13 +3,13 @@
 A terminal UI for AWS in the style of [k9s](https://k9scli.io): browse the resources of any account, drill down into
 them, see their details and AWS's own JSON, and act on them, with safeguards for production.
 
-**Status:** early development (v0.5). Working: EC2 (instances, volumes, Elastic IPs, security groups and their rules,
+**Status:** early development (v0.6). Working: EC2 (instances, volumes, Elastic IPs, security groups and their rules,
 Docker containers on instances), S3 (buckets, folders, objects, versions), Lambda (functions, versions), CloudWatch
 Logs (log groups, streams, events, Live Tail), ECR (repositories, images, scan findings), SSM (parameters, documents,
 Run Command history), IAM (users, roles, policies and their documents, access keys), RDS (databases, snapshots), ECS
 (clusters, services, tasks, logs, ECS Exec), Route 53 (hosted zones, records), AWS Backup (vaults, recovery points,
-jobs) and Cost Explorer (costs per month, per service and per tag value). Tag views across services follow; see
-[docs/PLAN.md](docs/PLAN.md).
+jobs), Cost Explorer (costs per month, per service and per tag value), everything with a tag across services, and
+comparing two resources. Next: the 1.0 release; see [docs/PLAN.md](docs/PLAN.md).
 
 ## Try it
 
@@ -38,6 +38,7 @@ and shells (`aws ssm start-session` and `aws ecs execute-command`, which also ne
 | `/` | filter the list; `esc` clears it |
 | `o` / `O` | sort by the next column / the other way round (or click a column) |
 | `y` | copy the ID |
+| `space` / `=` | mark a resource / compare it with the selected one, side by side (`D` shows only what differs) |
 | `r` | read again; for costs a new request to Cost Explorer |
 | `esc` | back (or click a part of the path at the top) |
 | `P` / `R` | profile / region (or click them in the header) |
@@ -45,6 +46,14 @@ and shells (`aws ssm start-session` and `aws ecs execute-command`, which also ne
 | `T` | next theme |
 | `?` | all keys |
 | `q` | back; quits on the start page (`Ctrl+C` anywhere) |
+
+## Tags
+
+`:tag` lists the tag keys of the region, `:tag Project` the values of a key, and `:tag Project=shop` every resource
+with that tag, whatever the service: instances, buckets, functions, databases, ECS services, log groups, parameters
+and more. `enter` opens a resource in its own list, filtered to it. `$` shows the costs of a tag: per service for a
+value, per value for a key (from Cost Explorer, see below). Tags come from the Resource Groups Tagging API, which is
+free; it finds global resources such as IAM roles only in us-east-1.
 
 Long lists load 1000 at a time; the next page comes when you scroll to the end.
 

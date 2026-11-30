@@ -121,7 +121,7 @@ pub(super) fn render(app: &mut App, list: &mut ListView, frame: &mut Frame, area
             Style::new().fg(theme.muted),
         )),
         (_, true, true) => Some(Span::styled(
-            catalog::nothing_here(list.kind),
+            catalog::nothing_here(list.kind, &list.scope),
             Style::new().fg(theme.muted),
         )),
         _ => None,
@@ -182,11 +182,23 @@ pub(super) fn render(app: &mut App, list: &mut ListView, frame: &mut Frame, area
         .iter()
         .map(|&index| {
             let item = &list.items[index];
+            let marked = app
+                .marked
+                .as_ref()
+                .is_some_and(|m| m.kind == list.kind && m.item.id == item.id);
             Row::new(
                 shown
                     .iter()
                     .filter_map(|&column| item.cells.get(column))
-                    .map(|cell| {
+                    .enumerate()
+                    .map(|(position, cell)| {
+                        // the marked one, for comparing
+                        if marked && position == 0 {
+                            return Cell::from(Span::styled(
+                                format!("◆ {}", cell.text),
+                                Style::new().fg(theme.warning).bold(),
+                            ));
+                        }
                         let text = match &cell.sort {
                             SortValue::Time(at) => format::ago(*at, app.now),
                             _ => cell.text.clone(),

@@ -1,5 +1,6 @@
 //! Draws the app. Reads the state, changes nothing but `App::areas` (for the mouse) and the scroll position of lists.
 
+mod compare;
 mod details;
 mod format;
 mod list;
@@ -52,6 +53,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
             View::List(list) => list::render(app, list, frame, body),
             View::Details(details) => details::render(app, details, frame, body),
             View::Logs(logs) => logs::render(app, logs, frame, body),
+            View::Compare(compare) => compare::render(app, compare, frame, body),
         }
         app.views.push(view);
     } else {
@@ -409,8 +411,17 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
                     }
                 }
             }
+            match &app.marked {
+                Some(marked) if marked.kind == list.kind => add("=", "compare with the marked one"),
+                _ => add("space", "mark"),
+            }
             add("/", "filter");
             add("o", "sort");
+            add("esc", "back");
+        }
+        (None, View::Compare(_)) => {
+            add("j/k", "scroll");
+            add("D", "only what differs / all");
             add("esc", "back");
         }
         (None, View::Details(_)) => {
@@ -528,6 +539,10 @@ fn render_help(app: &mut App, frame: &mut Frame, area: Rect) {
     let rows: &[(&str, &str)] = &[
         ("Moving around", ""),
         (":", "jump to a list: :ec2, :sg, :s3 … (tab completes)"),
+        (
+            ":tag",
+            ":tag Project=shop: everything with a tag, in every service",
+        ),
         ("enter", "open: the list below a resource, else its details"),
         ("d", "details of the resource; J there shows AWS's JSON"),
         ("esc", "back (or click a part of the path)"),
@@ -537,6 +552,7 @@ fn render_help(app: &mut App, frame: &mut Frame, area: Rect) {
         ("o / O", "sort by the next column / the other way round"),
         ("a", "all actions of the resource; some have their own key"),
         ("y", "copy the ID"),
+        ("space / =", "mark one, compare it with the selected one"),
         ("r", "read again; for costs a new request (1 ¢)"),
         ("Logs", ""),
         (

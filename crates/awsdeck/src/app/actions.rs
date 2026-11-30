@@ -237,6 +237,42 @@ impl App {
                 let logs = LogsView::new(id, source, item.name.clone());
                 self.push(View::Logs(logs))
             }
+            (Carry::View, Action::Costs) => {
+                // a key: costs per value; a value: costs per service of what carries it
+                let (kind, scope, title) = match (pending.kind, &pending.scope) {
+                    (Kind::TagKeys, _) => (
+                        Kind::CostTagValues,
+                        Scope::CostTag(item.id.clone()),
+                        format!("costs of {}", item.id),
+                    ),
+                    (Kind::TagValues, Scope::TagKey(key)) => (
+                        Kind::CostServices,
+                        Scope::Tag {
+                            key: key.clone(),
+                            value: Some(item.id.clone()),
+                        },
+                        format!("costs of {key}={}", item.id),
+                    ),
+                    (
+                        Kind::TaggedResources,
+                        Scope::Tag {
+                            key,
+                            value: Some(value),
+                        },
+                    ) => (
+                        Kind::CostServices,
+                        pending.scope.clone(),
+                        format!("costs of {key}={value}"),
+                    ),
+                    (Kind::TaggedResources, Scope::Tag { key, value: None }) => (
+                        Kind::CostTagValues,
+                        Scope::CostTag(key.clone()),
+                        format!("costs of {key}"),
+                    ),
+                    _ => return vec![],
+                };
+                self.open_list(kind, scope, Some(title))
+            }
             (Carry::View, Action::AccessKeys) => {
                 let title = format!("{} › Access Keys", item.name);
                 self.open_list(

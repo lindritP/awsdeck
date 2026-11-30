@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use aws_sdk_costexplorer::{
     Client,
     types::{
-        CostAllocationTagStatus, DateInterval, Granularity, GroupDefinition, GroupDefinitionType,
+        CostAllocationTagStatus, DateInterval, Expression, Granularity, GroupDefinition,
+        GroupDefinitionType, TagValues,
     },
 };
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz::TimeZone};
@@ -138,6 +139,10 @@ pub fn cache_name(profile: &str, kind: Kind, scope: &Scope, today: Date) -> Opti
     };
     Some(match (kind, scope) {
         (Kind::CostMonths, _) => format!("{profile}.months.{current}"),
+        (Kind::CostServices, Scope::Tag { key, value }) => format!(
+            "{profile}.tag.{key}={}.services.{current}",
+            value.as_deref().unwrap_or_default()
+        ),
         (Kind::CostServices, scope) => format!("{profile}.services.{}", month(scope)),
         (Kind::CostTags, _) => format!("{profile}.tags"),
         (Kind::CostTagValues, Scope::CostTag(key)) => format!("{profile}.tag.{key}.{current}"),
@@ -206,6 +211,18 @@ async fn fetch(
         .tomorrow()
         .map_err(|error| BackendError::Other(error.to_string()))?;
     let date = |date: Date| date.strftime("%Y-%m-%d").to_string();
+    // the costs of one tag value
+    let filter = match scope {
+        Scope::Tag {
+            key,
+            value: Some(value),
+        } => Some(
+            Expression::builder()
+                .tags(TagValues::builder().key(key).values(value).build())
+                .build(),
+        ),
+        _ => None,
+    };
     let (start, end, group) = match (kind, scope) {
         (Kind::CostMonths, _) => (today.first_of_month() - 11.months(), tomorrow, None),
         (Kind::CostServices, scope) => {
@@ -251,6 +268,7 @@ async fn fetch(
                         .build(),
                 ]
             }))
+            .set_filter(filter.clone())
             .set_next_page_token(token)
             .send()
             .await
@@ -470,7 +488,7 @@ pub fn group_items(costs: &Costs, complete: bool, tag: Option<&str>) -> Vec<Item
             } else {
                 0.0
             };
-            Item::new(
+            let mut item = Item::new(
                 key,
                 name,
                 vec![
@@ -496,7 +514,20 @@ pub fn group_items(costs: &Costs, complete: bool, tag: Option<&str>) -> Vec<Item
                         Cell::empty()
                     },
                 ],
-            )
+            );
+            // a tag value leads to the resources that carry it
+            if let Some(tag) = tag
+                && !untagged
+            {
+                item = item.opens(
+                    Kind::TaggedResources,
+                    Scope::Tag {
+                        key: tag.to_owned(),
+                        value: Some(value.to_owned()),
+                    },
+                );
+            }
+            item
         })
         .collect()
 }
@@ -624,6 +655,14 @@ mod tests {
             )
             .unwrap(),
             "p.services.2026-09"
+        );
+        let tag = Scope::Tag {
+            key: "Project".into(),
+            value: Some("shop".into()),
+        };
+        assert_eq!(
+            cache_name("p", Kind::CostServices, &tag, today).unwrap(),
+            "p.tag.Project=shop.services.2026-11"
         );
         assert_eq!(
             cache_name("p", Kind::S3Buckets, &Scope::Region, today),

@@ -17,6 +17,7 @@ use crate::{
     services::{
         bytes, cell_details,
         costs::{self, Costs, TagKey},
+        tags,
     },
 };
 
@@ -1553,6 +1554,102 @@ impl DemoBackend {
             tag("Project", "UserDefined"),
         ])
     }
+
+    fn tag_keys(&self) -> Vec<Item> {
+        [
+            "aws:cloudformation:stack-name",
+            "Environment",
+            "Name",
+            "Project",
+        ]
+        .iter()
+        .map(|key| tags::key_item(key))
+        .collect()
+    }
+
+    fn tag_values(&self, key: &str) -> Vec<Item> {
+        let values: Vec<&str> = match key {
+            "Project" => vec!["acme-shop", "intranet"],
+            "Environment" => vec!["prod", "staging"],
+            "Name" => INSTANCES.iter().map(|instance| instance.name).collect(),
+            _ => vec![],
+        };
+        values
+            .into_iter()
+            .map(|value| tags::value_item(key, value))
+            .collect()
+    }
+
+    /// Everything of the demo carries `Project`; the bastion belongs to the intranet.
+    fn tagged(&self, key: &str, value: Option<&str>) -> Vec<Item> {
+        let arn = |service: &str, resource: String| {
+            format!("arn:aws:{service}:eu-central-1:111122223333:{resource}")
+        };
+        let mut resources: Vec<(String, Option<&str>, &str)> = INSTANCES
+            .iter()
+            .map(|instance| {
+                let project = if instance.name == "bastion" {
+                    "intranet"
+                } else {
+                    "acme-shop"
+                };
+                (
+                    arn("ec2", format!("instance/{}", instance.id)),
+                    Some(instance.name),
+                    project,
+                )
+            })
+            .collect();
+        resources.extend([
+            (
+                "arn:aws:s3:::acme-shop-assets".to_owned(),
+                None,
+                "acme-shop",
+            ),
+            (
+                "arn:aws:s3:::acme-shop-backups".to_owned(),
+                None,
+                "acme-shop",
+            ),
+            (
+                arn("lambda", "function:shop-image-resize".into()),
+                None,
+                "acme-shop",
+            ),
+            (
+                arn("lambda", "function:shop-order-mailer".into()),
+                None,
+                "acme-shop",
+            ),
+            (arn("rds", "db:shop-db".into()), None, "acme-shop"),
+            (arn("ecs", "cluster/shop".into()), None, "acme-shop"),
+            (
+                arn("ecs", "service/shop/shop-api".into()),
+                None,
+                "acme-shop",
+            ),
+            (
+                arn("logs", "log-group:/shop/caddy-access".into()),
+                None,
+                "acme-shop",
+            ),
+            (arn("ecr", "repository/shop-api".into()), None, "acme-shop"),
+            (
+                arn("backup", "backup-vault:shop-vault".into()),
+                None,
+                "acme-shop",
+            ),
+            (arn("sns", "shop-alerts".into()), None, "acme-shop"),
+        ]);
+        if key != "Project" {
+            return Vec::new();
+        }
+        resources
+            .into_iter()
+            .filter(|(_, _, project)| value.is_none_or(|value| value == *project))
+            .map(|(arn, name, project)| tags::resource_item(&arn, name, project))
+            .collect()
+    }
 }
 
 #[async_trait]
@@ -1664,6 +1761,11 @@ impl Backend for DemoBackend {
             (Kind::CostServices, scope) => self.cost_groups(scope, None),
             (Kind::CostTags, _) => self.cost_tags(),
             (Kind::CostTagValues, Scope::CostTag(key)) => self.cost_groups(scope, Some(key)),
+            (Kind::TagKeys, _) => self.tag_keys(),
+            (Kind::TagValues, Scope::TagKey(key)) => self.tag_values(key),
+            (Kind::TaggedResources, Scope::Tag { key, value }) => {
+                self.tagged(key, value.as_deref())
+            }
             _ => {
                 return Err(BackendError::Other(format!(
                     "the demo has no {kind:?} here"

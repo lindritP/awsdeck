@@ -6,6 +6,7 @@
 
 mod actions;
 mod command;
+mod compare;
 mod confirm;
 mod logs;
 mod views;
@@ -26,6 +27,7 @@ use ratatui::layout::{Position, Rect};
 pub use self::{
     actions::{ActionMenu, Form, Pending},
     command::CommandLine,
+    compare::{CompareView, Marked, Row as CompareRow, rows as compare_rows},
     confirm::Confirm,
     logs::LogsView,
     views::{DetailsView, ListView, ServicesView, View},
@@ -110,7 +112,11 @@ pub enum Response {
         continued: bool,
         result: Result<Page, BackendError>,
     },
-    Describe(Result<Details, BackendError>),
+    /// The details of the item with this ID.
+    Describe {
+        id: String,
+        result: Result<Details, BackendError>,
+    },
     Raw(Result<String, BackendError>),
     Act {
         pending: Box<Pending>,
@@ -260,6 +266,8 @@ pub struct App {
     /// Never empty: the service list is at the bottom.
     pub views: Vec<View>,
     pub overlay: Option<Overlay>,
+    /// Marked with `space`, to compare with another one.
+    pub marked: Option<Marked>,
     pub notice: Option<Notice>,
     pub should_quit: bool,
     pub areas: Areas,
@@ -293,6 +301,7 @@ impl App {
             session: None,
             views: Vec::new(),
             overlay: None,
+            marked: None,
             notice: None,
             should_quit: false,
             areas: Areas::default(),
@@ -411,6 +420,8 @@ impl App {
         let effects = self.truncate_views(1);
         let id = self.new_view_id();
         self.views[0] = View::Services(ServicesView::new(id));
+        // it belongs to another account or region
+        self.marked = None;
         effects
     }
 

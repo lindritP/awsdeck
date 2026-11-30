@@ -9,7 +9,7 @@ use awsdeck_core::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
-use super::{App, Effect, LogsView, NoticeKind, Request, Response, TICKS_PER_SECOND};
+use super::{App, CompareView, Effect, LogsView, NoticeKind, Request, Response, TICKS_PER_SECOND};
 
 const PAGE: usize = 20;
 
@@ -19,6 +19,7 @@ pub enum View {
     List(ListView),
     Details(Box<DetailsView>),
     Logs(LogsView),
+    Compare(Box<CompareView>),
 }
 
 impl View {
@@ -28,6 +29,7 @@ impl View {
             Self::List(view) => view.id,
             Self::Details(view) => view.id,
             Self::Logs(view) => view.id,
+            Self::Compare(view) => view.id,
         }
     }
 
@@ -39,6 +41,10 @@ impl View {
             Self::Details(details) => details.item.name.clone(),
             Self::Logs(logs) if logs.live => format!("Live Tail · {}", logs.label),
             Self::Logs(logs) => format!("logs of {}", logs.label),
+            Self::Compare(compare) => format!(
+                "{} = {}",
+                compare.sides[0].item.name, compare.sides[1].item.name
+            ),
         }
     }
 
@@ -59,6 +65,11 @@ impl View {
                 view.raw_loading = false;
             }
             Self::Logs(view) => view.reschedule(),
+            Self::Compare(view) => {
+                for side in &mut view.sides {
+                    side.loading = false;
+                }
+            }
         }
     }
 }
@@ -349,6 +360,20 @@ impl App {
                     });
                 }
             }
+            View::Compare(compare) => {
+                for side in compare
+                    .sides
+                    .iter_mut()
+                    .filter(|side| side.details.is_none() && !side.loading)
+                {
+                    side.loading = true;
+                    requests.push(Request::Describe {
+                        kind: compare.kind,
+                        scope: side.scope.clone(),
+                        item: side.item.clone(),
+                    });
+                }
+            }
             View::Logs(logs) => {
                 if logs.due(tick) && !logs.editing {
                     logs.loading = true;
@@ -397,14 +422,24 @@ impl App {
                     _ => {}
                 }
             }
-            Response::Describe(result) => {
+            Response::Describe { id, result } => {
                 let result = self.outcome(result);
-                if let Some(View::Details(details)) = self.view_by_id(view) {
-                    details.loading = false;
-                    match result {
-                        Ok(value) => details.details = Some(value),
-                        Err(error) => details.error = Some(error),
+                match self.view_by_id(view) {
+                    Some(View::Details(details)) => {
+                        details.loading = false;
+                        match result {
+                            Ok(value) => details.details = Some(value),
+                            Err(error) => details.error = Some(error),
+                        }
                     }
+                    Some(View::Compare(compare)) => {
+                        if let Some(side) = compare.sides.iter_mut().find(|side| side.item.id == id)
+                        {
+                            side.loading = false;
+                            side.details = Some(result);
+                        }
+                    }
+                    _ => {}
                 }
             }
             Response::Raw(result) => {
@@ -480,6 +515,7 @@ impl App {
             View::List(_) => self.on_list_key(key),
             View::Details(_) => self.on_details_key(key),
             View::Logs(_) => self.on_logs_key(key),
+            View::Compare(_) => self.on_compare_key(key),
         }
     }
 
@@ -509,6 +545,12 @@ impl App {
                 details.raw_loading = false;
             }
             View::Logs(logs) => logs.reschedule(),
+            View::Compare(compare) => {
+                for side in &mut compare.sides {
+                    side.details = None;
+                    side.loading = false;
+                }
+            }
         }
         self.poll()
     }
@@ -580,6 +622,8 @@ impl App {
             KeyCode::Enter => return self.open_selected(true),
             KeyCode::Char('d') => return self.open_selected(false),
             KeyCode::Char('a') => return self.open_menu(),
+            KeyCode::Char(' ') => return self.toggle_mark(),
+            KeyCode::Char('=') => return self.compare(),
             KeyCode::Char(c) => return self.shortcut(c),
             _ => {}
         }
@@ -628,9 +672,21 @@ impl App {
         };
         let (kind, scope) = (list.kind, list.scope.clone());
         match (&item.open, drill, catalog::info(kind).enter) {
+            // a resource found by its tag, in its own list
+            (Some((child, child_scope)), true, _) if kind == Kind::TaggedResources => {
+                let mut effects = self.open_list(*child, child_scope.clone(), None);
+                if let View::List(list) = self.view_mut() {
+                    list.set_filter(item.state.clone().unwrap_or_default());
+                }
+                effects.extend(self.poll());
+                effects
+            }
             (Some((child, child_scope)), true, _) => {
-                let title = match child {
-                    Kind::S3Objects | Kind::S3Versions => item.name.clone(),
+                let title = match (child, child_scope) {
+                    (Kind::S3Objects | Kind::S3Versions, _) => item.name.clone(),
+                    (Kind::TaggedResources, Scope::Tag { key, value }) => {
+                        format!("{key}={}", value.as_deref().unwrap_or("*"))
+                    }
                     _ => format!("{} › {}", item.name, catalog::info(*child).title),
                 };
                 self.open_list(*child, child_scope.clone(), Some(title))
@@ -716,6 +772,12 @@ impl App {
             (View::Details(details), MouseEventKind::ScrollUp) => {
                 details.scroll = details.scroll.saturating_sub(3)
             }
+            (View::Compare(compare), MouseEventKind::ScrollDown) => {
+                compare.scroll = compare.scroll.saturating_add(3)
+            }
+            (View::Compare(compare), MouseEventKind::ScrollUp) => {
+                compare.scroll = compare.scroll.saturating_sub(3)
+            }
             (View::Logs(logs), MouseEventKind::ScrollUp) => logs.scroll_by(3),
             (View::Logs(logs), MouseEventKind::ScrollDown) => logs.scroll_by(-3),
             _ => {}
@@ -741,6 +803,27 @@ impl App {
                 Ok(self.switch_profile(name.to_owned()))
             }
             ("region", code) if !code.is_empty() => Ok(self.switch_region(code.to_owned())),
+            ("tag" | "tags", tag) if !tag.is_empty() => {
+                let (kind, scope, title) = match tag.split_once('=') {
+                    Some((key, value)) if !key.trim().is_empty() => (
+                        Kind::TaggedResources,
+                        Scope::Tag {
+                            key: key.trim().to_owned(),
+                            value: Some(value.trim().to_owned()),
+                        },
+                        format!("{}={}", key.trim(), value.trim()),
+                    ),
+                    Some(_) => return Err(format!("{tag:?}: write :tag Key=value or :tag Key")),
+                    None => (
+                        Kind::TagValues,
+                        Scope::TagKey(tag.to_owned()),
+                        format!("{tag} › Values"),
+                    ),
+                };
+                let mut effects = self.truncate_views(1);
+                effects.extend(self.open_list(kind, scope, Some(title)));
+                Ok(effects)
+            }
             ("theme", name) => {
                 let theme = crate::theme::by_name(name).ok_or_else(|| {
                     format!("no theme {name:?}, choose one of {}", crate::theme::names())

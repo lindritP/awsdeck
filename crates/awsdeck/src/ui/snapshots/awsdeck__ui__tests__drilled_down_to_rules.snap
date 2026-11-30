@@ -19,4 +19,4 @@ expression: draw(&mut app)
 "│                                                                                                                      │"
 "│                                                                                                                      │"
 "╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
-" d details  a actions  / filter  o sort  esc back                                                                       "
+" d details  a actions  space mark  / filter  o sort  esc back                                                           "

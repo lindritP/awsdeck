@@ -6,15 +6,15 @@
 
 A terminal UI for AWS in the style of k9s, in Rust with Ratatui. It works in any account without configuration: a list
 of services, `:` jumps to a list, `enter` drills down, `d` shows details (`J` the raw JSON from the AWS CLI), `a`
-opens the actions of a resource. What sets it apart from claws, taws and a9s: tag views across services (planned),
+opens the actions of a resource. What sets it apart from claws, taws and a9s: tag views across services,
 safety for production (protected profiles, typed names, read-only mode, action log), speed and looks.
 
 The plan, the decisions behind it and the phases are in [docs/PLAN.md](docs/PLAN.md); keep it up to date. The README
 describes what works for users.
 
-**Status:** v0.5 done (EC2, S3, Lambda, CloudWatch Logs with Live Tail, ECR, SSM, IAM, RDS, ECS, Route 53, AWS
-Backup, Cost Explorer cached on disk: every request costs 1 cent). **Next:** v0.6: tag views (`:tag Project=…`, with
-costs per tag), compare two resources (`space` marks, `=` compares), polish. Then 1.0: README with a GIF (vhs and
+**Status:** v0.6 done: EC2, S3, Lambda, CloudWatch Logs with Live Tail, ECR, SSM, IAM, RDS, ECS, Route 53, AWS
+Backup, Cost Explorer (cached on disk: every request costs 1 cent), tags across services (`:tag Key=value`, costs per
+tag with `$`), compare two resources (`space` marks, `=` compares). **Next:** 1.0: README with a GIF (vhs and
 `--demo`), Homebrew tap `lindritP/tap`, crates.io.
 
 ## Working with the owner

@@ -54,6 +54,11 @@ pub enum Kind {
     CostTags,
     /// Costs per value of one cost allocation tag.
     CostTagValues,
+    /// The tag keys used in the region, from the Resource Groups Tagging API.
+    TagKeys,
+    TagValues,
+    /// Resources of every service with a tag.
+    TaggedResources,
 }
 
 /// What a list is limited to: the whole region, or the children of a resource.
@@ -105,6 +110,13 @@ pub enum Scope {
     Month(String),
     /// One cost allocation tag key, e.g. for the costs per value.
     CostTag(String),
+    /// One tag key, e.g. for its values.
+    TagKey(String),
+    /// Resources with a tag, of any value if `value` is `None`; for costs, the current month of that tag value.
+    Tag {
+        key: String,
+        value: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -337,6 +349,8 @@ pub enum Action {
     DeleteRecord,
     /// Starts an AWS Backup job for the resource of a recovery point or job.
     BackupNow,
+    /// The costs of a tag: per value of a key, per service of a value.
+    Costs,
     /// Puts the ID into the clipboard.
     CopyId,
 }

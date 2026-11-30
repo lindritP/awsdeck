@@ -217,9 +217,10 @@ async fn fetch(backend: &dyn Backend, target: &Target, request: Request) -> Resp
                 result,
             }
         }
-        Request::Describe { kind, scope, item } => {
-            Response::Describe(backend.describe(target, kind, &scope, &item).await)
-        }
+        Request::Describe { kind, scope, item } => Response::Describe {
+            result: backend.describe(target, kind, &scope, &item).await,
+            id: item.id,
+        },
         Request::Raw { kind, scope, item } => {
             Response::Raw(backend.raw(target, kind, &scope, &item).await)
         }
