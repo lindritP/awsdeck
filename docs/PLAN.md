@@ -72,7 +72,8 @@ crates/cloudeck/          the TUI
 | 0.4 | Lambda, CloudWatch Logs (events, filter patterns, Live Tail), ECR, SSM (parameters, documents, Run Command history) | done |
 | 0.5 | IAM, RDS, ECS, Route 53, AWS Backup, Cost Explorer | done |
 | 0.6 | Tag views with costs per tag, compare, polish and speed | done; nothing was measured slow, so speed waits for a case |
-| 1.0 | README with GIF, Homebrew | `brew install cloudeck` works from the tap in this repository |
+| 1.0 | README with GIF, Homebrew | done: `brew install cloudeck` works from the tap in this repository |
+| 1.1 | Focus border; DynamoDB, SQS, SNS, EKS, load balancers, Secrets Manager, CloudFront | done |
 
 ## Decisions of 0.5
 
