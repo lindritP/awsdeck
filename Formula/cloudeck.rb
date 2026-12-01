@@ -1,6 +1,6 @@
 # Written by .github/workflows/release.yml for every release; changes here are overwritten.
 class Cloudeck < Formula
-  desc "Terminal UI for AWS in the style of k9s"
+  desc "Terminal UI for AWS: browse and act on resources across services"
   homepage "https://github.com/lindritP/cloudeck"
   version "1.0.0"
   license any_of: ["MIT", "Apache-2.0"]

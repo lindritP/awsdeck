@@ -23,7 +23,7 @@ use crate::{
     tui::Tui,
 };
 
-/// A terminal UI for AWS in the style of k9s.
+/// A terminal UI for AWS: browse and act on resources across services.
 #[derive(Debug, Parser)]
 #[command(about, disable_version_flag = true)]
 struct Cli {
