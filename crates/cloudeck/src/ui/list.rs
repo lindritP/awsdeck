@@ -98,11 +98,8 @@ pub(super) fn render(app: &mut App, list: &mut ListView, frame: &mut Frame, area
     };
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(if list.filtering {
-            theme.accent
-        } else {
-            theme.border
-        }))
+        // it has the keys
+        .border_style(Style::new().fg(theme.accent))
         .title(Line::from(title))
         .title_bottom(filter.right_aligned())
         .padding(Padding::horizontal(1));

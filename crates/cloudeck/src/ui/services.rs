@@ -51,9 +51,10 @@ pub(super) fn render_sidebar(
         Some(kind) => services.rows.iter().position(|row| row.kind == kind),
     };
     let theme = app.theme;
+    // the border in the accent colour where the keys go: here on the start page, else the view beside it
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(theme.border))
+        .border_style(Style::new().fg(if focused { theme.accent } else { theme.border }))
         .title(Line::from(" Services ").fg(theme.text).bold())
         .padding(Padding::horizontal(1));
     let inner = block.inner(area);

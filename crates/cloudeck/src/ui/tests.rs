@@ -158,6 +158,30 @@ fn instances_without_the_side_bar() {
 }
 
 #[test]
+fn the_pane_with_the_keys_has_the_accent_border() {
+    let border = |app: &mut App, x: u16| {
+        let screen = draw(app);
+        screen.buffer()[(x, 2)].fg
+    };
+    let mut app = connected();
+    let theme = app.theme;
+    assert_eq!(
+        border(&mut app, 0),
+        theme.accent,
+        "the side bar on the start page"
+    );
+    assert_eq!(border(&mut app, 34), theme.border, "not the preview");
+    let effects = key(&mut app, KeyCode::Enter);
+    answer(&mut app, effects);
+    assert_eq!(
+        border(&mut app, 0),
+        theme.border,
+        "the side bar beside a list"
+    );
+    assert_eq!(border(&mut app, 34), theme.accent, "the list");
+}
+
+#[test]
 fn a_click_in_the_side_bar_opens_that_list() {
     let mut app = list("s3");
     draw(&mut app);

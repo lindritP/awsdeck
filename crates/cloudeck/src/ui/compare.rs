@@ -39,7 +39,8 @@ pub(super) fn render(app: &mut App, compare: &mut CompareView, frame: &mut Frame
     };
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(theme.border))
+        // it has the keys
+        .border_style(Style::new().fg(theme.accent))
         .title(Line::from(title))
         .title_bottom(
             Line::from(Span::styled(toggle, Style::new().fg(theme.muted))).right_aligned(),
