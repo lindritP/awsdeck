@@ -1,16 +1,23 @@
 //! One module per AWS service: SDK calls turned into items, details and actions.
 
 pub mod backup;
+pub mod cloudfront;
 pub mod costs;
+pub mod dynamodb;
 pub mod ec2;
 pub mod ecr;
 pub mod ecs;
+pub mod eks;
+pub mod elb;
 pub mod iam;
 pub mod lambda;
 pub mod logs;
 pub mod rds;
 pub mod route53;
 pub mod s3;
+pub mod secrets;
+pub mod sns;
+pub mod sqs;
 pub mod ssm;
 pub mod tags;
 
@@ -43,6 +50,18 @@ pub fn bytes(count: u64) -> String {
     } else {
         format!("{value:.1} {}", UNITS[unit])
     }
+}
+
+/// `30 seconds`, `4 days`: in the largest unit that divides it.
+pub(crate) fn duration(seconds: i64) -> String {
+    let (value, unit) = match seconds {
+        0 => return "none".into(),
+        s if s % 86_400 == 0 => (s / 86_400, "day"),
+        s if s % 3_600 == 0 => (s / 3_600, "hour"),
+        s if s % 60 == 0 => (s / 60, "minute"),
+        s => (s, "second"),
+    };
+    format!("{value} {unit}{}", if value == 1 { "" } else { "s" })
 }
 
 /// Standard base64, as Lambda returns its log tail.
@@ -137,7 +156,7 @@ pub fn cell_details(
 }
 
 /// A column title as a label: `PUBLIC IP` → `Public IP`, an empty one → `Status`.
-fn label(title: &str) -> String {
+pub(crate) fn label(title: &str) -> String {
     const ACRONYMS: [&str; 9] = ["ID", "ARN", "IP", "TTL", "URI", "CPU", "VPC", "KMS", "SSO"];
     if title.is_empty() {
         return "Status".into();
@@ -161,6 +180,29 @@ fn label(title: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// `f` for every one of `values` at the same time, the results in the same order: lists that need a request per
+/// row (queue attributes, cluster details) take as long as the slowest one, not the sum.
+pub(crate) async fn each<T, F, Fut>(values: Vec<T>, f: F) -> Vec<Fut::Output>
+where
+    F: Fn(T) -> Fut,
+    Fut: std::future::Future + Send + 'static,
+    Fut::Output: Send + 'static,
+{
+    let count = values.len();
+    let mut tasks = tokio::task::JoinSet::new();
+    for (index, value) in values.into_iter().enumerate() {
+        let future = f(value);
+        tasks.spawn(async move { (index, future.await) });
+    }
+    let mut results: Vec<Option<Fut::Output>> = (0..count).map(|_| None).collect();
+    while let Some(joined) = tasks.join_next().await {
+        if let Ok((index, result)) = joined {
+            results[index] = Some(result);
+        }
+    }
+    results.into_iter().flatten().collect()
 }
 
 pub(crate) fn input<'a>(
@@ -222,6 +264,14 @@ mod tests {
         assert_eq!(label("ARN"), "ARN");
         assert_eq!(label("LAST USED"), "Last used");
         assert_eq!(label(""), "Status");
+    }
+
+    #[test]
+    fn durations() {
+        assert_eq!(duration(30), "30 seconds");
+        assert_eq!(duration(345_600), "4 days");
+        assert_eq!(duration(3_600), "1 hour");
+        assert_eq!(duration(0), "none");
     }
 
     #[test]

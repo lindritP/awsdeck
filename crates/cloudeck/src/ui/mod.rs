@@ -64,7 +64,13 @@ pub fn render(app: &mut App, frame: &mut Frame) {
             let View::Services(mut root) = app.views.remove(0) else {
                 unreachable!("checked above");
             };
-            services::render_sidebar(app, &mut root, current, frame, sidebar);
+            services::render_sidebar(
+                app,
+                &mut root,
+                services::Beside::View(current),
+                frame,
+                sidebar,
+            );
             app.views.insert(0, View::Services(root));
             main = rest;
         }

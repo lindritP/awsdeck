@@ -15,9 +15,9 @@ use crate::{
     profiles::{Profile, ProfileKind},
     resource::{Action, Cell, Details, Item, Kind, Page, Scope, Section, Tone},
     services::{
-        bytes, cell_details,
+        bytes, cell_details, cloudfront,
         costs::{self, Costs, TagKey},
-        tags,
+        dynamodb, eks, elb, secrets, sns, sqs, tags,
     },
 };
 
@@ -1473,6 +1473,335 @@ impl DemoBackend {
         .collect()
     }
 
+    fn tables(&self) -> Vec<Item> {
+        [
+            (
+                "shop-orders",
+                18_244_i64,
+                9_612_000_i64,
+                "on demand",
+                24 * 400,
+            ),
+            ("shop-sessions", 1_203, 310_400, "on demand", 24 * 300),
+            (
+                "shop-carts-archive",
+                260_118,
+                88_400_000,
+                "provisioned",
+                24 * 700,
+            ),
+        ]
+        .iter()
+        .map(|(name, items, size, billing, hours)| {
+            dynamodb::table_item(
+                name,
+                "ACTIVE",
+                Some(*items),
+                Some(*size),
+                billing,
+                Some(self.ago(*hours)),
+            )
+        })
+        .collect()
+    }
+
+    fn table_items(&self, table: &str) -> Vec<Item> {
+        if table != "shop-orders" {
+            let key = vec!["id".to_owned()];
+            return (1..=3)
+                .map(|n| {
+                    let item = serde_json::json!({ "id": format!("{table}-{n}"), "updatedAt": "2026-11-28T09:12:00Z" });
+                    dynamodb::item_row(&key, item.as_object().expect("an object"))
+                })
+                .collect();
+        }
+        let key = vec!["orderId".to_owned()];
+        [
+            ("o-1042", "c-7", 89.90, "paid", 2),
+            ("o-1043", "c-12", 24.50, "shipped", 1),
+            ("o-1044", "c-7", 312.00, "paid", 4),
+            ("o-1045", "c-31", 15.00, "cancelled", 1),
+            ("o-1046", "c-9", 54.80, "pending", 3),
+        ]
+        .iter()
+        .map(|(id, customer, total, status, lines)| {
+            let item = serde_json::json!({
+                "orderId": id,
+                "customerId": customer,
+                "total": total,
+                "status": status,
+                "lines": lines,
+                "giftWrap": false,
+                "createdAt": "2026-11-29T14:03:11Z",
+            });
+            dynamodb::item_row(&key, item.as_object().expect("an object"))
+        })
+        .collect()
+    }
+
+    fn queues(&self) -> Vec<Item> {
+        [
+            (
+                "shop-orders",
+                [12, 3, 0],
+                "shop-orders-dlq after 5",
+                24 * 400,
+            ),
+            ("shop-orders-dlq", [2, 0, 0], "", 24 * 400),
+            ("shop-mail.fifo", [0, 0, 0], "", 24 * 120),
+        ]
+        .iter()
+        .map(|(name, counts, dead_letter, hours)| {
+            sqs::queue_item(
+                &format!("https://sqs.eu-central-1.amazonaws.com/111122223333/{name}"),
+                *counts,
+                dead_letter,
+                Some(self.ago(*hours)),
+            )
+        })
+        .collect()
+    }
+
+    fn topics(&self) -> Vec<Item> {
+        [
+            ("shop-alerts", 2, 1, "Shop alerts"),
+            ("shop-order-events", 1, 0, ""),
+        ]
+        .iter()
+        .map(|(name, confirmed, pending, display)| {
+            sns::topic_item(
+                &format!("arn:aws:sns:eu-central-1:111122223333:{name}"),
+                *confirmed,
+                *pending,
+                display,
+            )
+        })
+        .collect()
+    }
+
+    fn subscriptions(&self, topic: &str) -> Vec<Item> {
+        let arn = |n: u8| format!("{topic}:0d3m0000-0000-4000-8000-00000000000{n}");
+        vec![
+            sns::subscription_item(&arn(1), "email", "ops@example.com"),
+            sns::subscription_item(
+                &arn(2),
+                "sqs",
+                "arn:aws:sqs:eu-central-1:111122223333:shop-orders",
+            ),
+            sns::subscription_item("PendingConfirmation", "email", "oncall@example.com"),
+        ]
+    }
+
+    fn eks_clusters(&self) -> Vec<Item> {
+        vec![eks::cluster_item(
+            "shop-k8s",
+            "1.31",
+            "ACTIVE",
+            eks::endpoint(true, true),
+            Some(self.ago(24 * 200)),
+        )]
+    }
+
+    fn node_groups(&self) -> Vec<Item> {
+        vec![
+            eks::node_group_item(
+                "workers",
+                "ACTIVE",
+                "t4g.large",
+                [3, 2, 6],
+                "ON_DEMAND",
+                "1.31",
+            ),
+            eks::node_group_item(
+                "spot-batch",
+                "ACTIVE",
+                "m7g.large, m6g.large",
+                [0, 0, 10],
+                "SPOT",
+                "1.31",
+            ),
+        ]
+    }
+
+    fn load_balancers(&self) -> Vec<Item> {
+        [
+            (
+                "app/shop-alb/50dc6c495c0c9188",
+                "shop-alb",
+                "application",
+                "internet-facing",
+            ),
+            (
+                "net/intranet-nlb/73e2d6bc24d8a067",
+                "intranet-nlb",
+                "network",
+                "internal",
+            ),
+        ]
+        .iter()
+        .map(|(id, name, kind, scheme)| {
+            elb::load_balancer_item(
+                &format!(
+                    "arn:aws:elasticloadbalancing:eu-central-1:111122223333:loadbalancer/{id}"
+                ),
+                name,
+                kind,
+                scheme,
+                "active",
+                &format!("{name}-1234567890.eu-central-1.elb.amazonaws.com"),
+                Some(self.ago(24 * 380)),
+            )
+        })
+        .collect()
+    }
+
+    fn target_groups(&self, load_balancer: &str) -> Vec<Item> {
+        let group = |name: &str| {
+            format!(
+                "arn:aws:elasticloadbalancing:eu-central-1:111122223333:targetgroup/{name}/6d0ecf831eec9f09"
+            )
+        };
+        if load_balancer.contains("/net/") {
+            return vec![elb::target_group_item(
+                &group("intranet-tcp"),
+                "intranet-tcp",
+                "TCP:443",
+                "instance",
+                Some((1, 1)),
+                "TCP",
+            )];
+        }
+        vec![
+            elb::target_group_item(
+                &group("shop-web"),
+                "shop-web",
+                "HTTP:80",
+                "instance",
+                Some((2, 2)),
+                "HTTP /health",
+            ),
+            elb::target_group_item(
+                &group("shop-api"),
+                "shop-api",
+                "HTTP:8080",
+                "ip",
+                Some((1, 2)),
+                "HTTP /healthz",
+            ),
+        ]
+    }
+
+    fn targets(&self, group: &str) -> Vec<Item> {
+        if group.contains("/shop-api/") {
+            return vec![
+                elb::target_item("172.31.14.15", Some(8080), "eu-central-1a", "healthy", ""),
+                elb::target_item(
+                    "172.31.22.40",
+                    Some(8080),
+                    "eu-central-1b",
+                    "unhealthy",
+                    "Health checks failed with these codes: [502]",
+                ),
+            ];
+        }
+        vec![
+            elb::target_item(
+                "i-0a1b2c3d4e5f60001",
+                Some(80),
+                "eu-central-1a",
+                "healthy",
+                "",
+            ),
+            elb::target_item(
+                "i-0a1b2c3d4e5f60002",
+                Some(80),
+                "eu-central-1b",
+                "healthy",
+                "",
+            ),
+        ]
+    }
+
+    fn secrets(&self) -> Vec<Item> {
+        [
+            (
+                "shop/db-password-a1B2c3",
+                "shop/db-password",
+                true,
+                30,
+                2,
+                "Password of shop-db",
+            ),
+            (
+                "shop/stripe-api-key-Zx9Yw8",
+                "shop/stripe-api-key",
+                false,
+                24 * 8,
+                1,
+                "Stripe secret key",
+            ),
+            (
+                "intranet/ldap-bind-Q1w2E3",
+                "intranet/ldap-bind",
+                false,
+                24 * 300,
+                24 * 6,
+                "",
+            ),
+        ]
+        .iter()
+        .map(|(id, name, rotation, changed, accessed, description)| {
+            secrets::secret_item(
+                &format!("arn:aws:secretsmanager:eu-central-1:111122223333:secret:{id}"),
+                name,
+                *rotation,
+                Some(self.ago(*changed)),
+                Some(self.ago(*accessed)),
+                description,
+            )
+        })
+        .collect()
+    }
+
+    fn distributions(&self) -> Vec<Item> {
+        vec![
+            cloudfront::distribution_item(
+                "E2DEMO0000001",
+                &["shop.example.com", "www.shop.example.com"],
+                "d1demo0000001.cloudfront.net",
+                &[
+                    "shop-alb-1234567890.eu-central-1.elb.amazonaws.com",
+                    "acme-shop-assets.s3.eu-central-1.amazonaws.com",
+                ],
+                "Deployed",
+                true,
+            ),
+            cloudfront::distribution_item(
+                "E2DEMO0000002",
+                &[],
+                "d2demo0000002.cloudfront.net",
+                &["acme-logs-archive.s3.us-east-1.amazonaws.com"],
+                "Deployed",
+                false,
+            ),
+        ]
+    }
+
+    fn invalidations(&self) -> Vec<Item> {
+        vec![
+            cloudfront::invalidation_item(
+                "I2DEMO00000000000000000001",
+                "Completed",
+                Some(self.ago(2)),
+            ),
+            cloudfront::invalidation_item(
+                "I2DEMO00000000000000000002",
+                "Completed",
+                Some(self.ago(30)),
+            ),
+        ]
+    }
+
     fn cost_months(&self) -> Vec<Item> {
         let today = costs::today(self.now());
         let start = today.first_of_month();
@@ -1640,6 +1969,31 @@ impl DemoBackend {
                 "acme-shop",
             ),
             (arn("sns", "shop-alerts".into()), None, "acme-shop"),
+            (
+                arn("dynamodb", "table/shop-orders".into()),
+                None,
+                "acme-shop",
+            ),
+            (arn("sqs", "shop-orders".into()), None, "acme-shop"),
+            (arn("eks", "cluster/shop-k8s".into()), None, "acme-shop"),
+            (
+                arn(
+                    "elasticloadbalancing",
+                    "loadbalancer/app/shop-alb/50dc6c495c0c9188".into(),
+                ),
+                None,
+                "acme-shop",
+            ),
+            (
+                arn("secretsmanager", "secret:shop/db-password-a1B2c3".into()),
+                None,
+                "acme-shop",
+            ),
+            (
+                "arn:aws:cloudfront::111122223333:distribution/E2DEMO0000001".to_owned(),
+                Some("shop.example.com"),
+                "acme-shop",
+            ),
         ]);
         if key != "Project" {
             return Vec::new();
@@ -1757,6 +2111,19 @@ impl Backend for DemoBackend {
             (Kind::BackupVaults, _) => self.vaults(),
             (Kind::BackupRecoveryPoints, Scope::Vault(vault)) => self.recovery_points(vault),
             (Kind::BackupJobs, _) => self.backup_jobs(),
+            (Kind::DynamoTables, _) => self.tables(),
+            (Kind::DynamoItems, Scope::Table(table)) => self.table_items(table),
+            (Kind::SqsQueues, _) => self.queues(),
+            (Kind::SnsTopics, _) => self.topics(),
+            (Kind::SnsSubscriptions, Scope::Topic(topic)) => self.subscriptions(topic),
+            (Kind::EksClusters, _) => self.eks_clusters(),
+            (Kind::EksNodeGroups, Scope::EksCluster(_)) => self.node_groups(),
+            (Kind::LoadBalancers, _) => self.load_balancers(),
+            (Kind::TargetGroups, Scope::LoadBalancer(arn)) => self.target_groups(arn),
+            (Kind::Targets, Scope::TargetGroup(arn)) => self.targets(arn),
+            (Kind::Secrets, _) => self.secrets(),
+            (Kind::Distributions, _) => self.distributions(),
+            (Kind::Invalidations, Scope::Distribution(_)) => self.invalidations(),
             (Kind::CostMonths, _) => self.cost_months(),
             (Kind::CostServices, scope) => self.cost_groups(scope, None),
             (Kind::CostTags, _) => self.cost_tags(),
@@ -1783,6 +2150,9 @@ impl Backend for DemoBackend {
         item: &Item,
     ) -> Result<Details, BackendError> {
         self.wait().await;
+        if kind == Kind::DynamoItems {
+            return Ok(dynamodb::item_details(item));
+        }
         let mut sections = cell_details(kind, item).sections;
         if matches!(kind, Kind::IamPolicies | Kind::IamAttachedPolicies) {
             sections.push(Section {
@@ -1880,6 +2250,10 @@ impl Backend for DemoBackend {
                     item.name
                 ))
             }
+            (_, Action::UpdateKubeconfig) => Outcome::message(format!(
+                "Demo: added arn:aws:eks:eu-central-1:111122223333:cluster/{} to ~/.kube/config",
+                item.id
+            )),
             (_, Action::ShowDocument) => Outcome {
                 message: format!("Document of {}", item.name),
                 output: Some((format!("Policy · {}", item.name), demo_policy())),
@@ -2097,6 +2471,9 @@ fn demo_policy() -> String {
 
 /// The made-up value of a parameter.
 fn demo_value(item: &Item) -> String {
+    if item.id.starts_with("arn:aws:secretsmanager:") {
+        return "{\n  \"username\": \"shop\",\n  \"password\": \"demo-only-not-real\"\n}".into();
+    }
     match item.state.as_deref() {
         Some("SecureString") => "s3cr3t-demo-value".into(),
         Some("StringList") => "checkout-v2,new-search".into(),
@@ -2189,6 +2566,41 @@ mod tests {
             versions.items[0].cells.len(),
             catalog::info(kind).columns.len()
         );
+    }
+
+    #[tokio::test]
+    async fn the_lists_below_have_items_and_matching_columns() {
+        let demo = demo();
+        for top in [
+            Kind::DynamoTables,
+            Kind::SnsTopics,
+            Kind::EksClusters,
+            Kind::LoadBalancers,
+            Kind::Distributions,
+        ] {
+            let (mut kind, mut scope) = (top, Scope::Region);
+            // e.g. load balancer → target groups → targets
+            while let Some((below, below_scope)) = demo
+                .list(&target(), kind, &scope, None)
+                .await
+                .unwrap()
+                .items
+                .iter()
+                .find_map(|item| item.open.clone())
+            {
+                let page = demo.list(&target(), below, &below_scope, None).await;
+                let page = page.unwrap_or_else(|error| panic!("{below:?}: {error}"));
+                assert!(!page.items.is_empty(), "{below:?}");
+                for item in &page.items {
+                    assert_eq!(
+                        item.cells.len(),
+                        catalog::info(below).columns.len(),
+                        "{below:?}"
+                    );
+                }
+                (kind, scope) = (below, below_scope);
+            }
+        }
     }
 
     #[tokio::test]

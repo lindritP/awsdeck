@@ -46,6 +46,23 @@ pub enum Kind {
     BackupVaults,
     BackupRecoveryPoints,
     BackupJobs,
+    DynamoTables,
+    /// The items of a table, read with Scan a page at a time.
+    DynamoItems,
+    SqsQueues,
+    SnsTopics,
+    SnsSubscriptions,
+    EksClusters,
+    EksNodeGroups,
+    /// Application, network and gateway load balancers (ELBv2).
+    LoadBalancers,
+    TargetGroups,
+    /// The targets of a target group with their health.
+    Targets,
+    Secrets,
+    /// CloudFront distributions; global, like the rest of CloudFront.
+    Distributions,
+    Invalidations,
     /// Costs per month, the last twelve.
     CostMonths,
     /// Costs per service in one month.
@@ -106,6 +123,18 @@ pub enum Scope {
     Zone(String),
     /// One AWS Backup vault, e.g. for its recovery points.
     Vault(String),
+    /// One DynamoDB table, e.g. for its items.
+    Table(String),
+    /// One SNS topic (its ARN), e.g. for its subscriptions.
+    Topic(String),
+    /// One EKS cluster (its name), e.g. for its node groups.
+    EksCluster(String),
+    /// One load balancer (its ARN), e.g. for its target groups.
+    LoadBalancer(String),
+    /// One target group (its ARN), e.g. for its targets.
+    TargetGroup(String),
+    /// One CloudFront distribution (its ID), e.g. for its invalidations.
+    Distribution(String),
     /// One month, `2026-11`; costs of the current one without it.
     Month(String),
     /// One cost allocation tag key, e.g. for the costs per value.
@@ -349,6 +378,17 @@ pub enum Action {
     DeleteRecord,
     /// Starts an AWS Backup job for the resource of a recovery point or job.
     BackupNow,
+    DeleteItem,
+    SendMessage,
+    /// Deletes every message of a queue.
+    PurgeQueue,
+    Publish,
+    Unsubscribe,
+    /// Writes the cluster into `~/.kube/config` with `aws eks update-kubeconfig`.
+    UpdateKubeconfig,
+    /// Rotates a secret now with its rotation function.
+    RotateSecret,
+    CreateInvalidation,
     /// The costs of a tag: per value of a key, per service of a value.
     Costs,
     /// Puts the ID into the clipboard.

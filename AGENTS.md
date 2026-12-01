@@ -14,7 +14,8 @@ safety for production (protected profiles, typed names, read-only mode, action l
 The plan, the decisions behind it and the phases are in [docs/PLAN.md](docs/PLAN.md); keep it up to date. The README
 describes what works for users.
 
-**Status:** v1.0: EC2, S3, Lambda, CloudWatch Logs with Live Tail, ECR, SSM, IAM, RDS, ECS, Route 53, AWS Backup,
+**Status:** v1.0 released; 1.1 on main adds DynamoDB, SQS, SNS, EKS, load balancers, Secrets Manager and
+CloudFront to EC2, S3, Lambda, CloudWatch Logs with Live Tail, ECR, SSM, IAM, RDS, ECS, Route 53, AWS Backup and
 Cost Explorer (cached on disk: every request costs 1 cent), tags across services (`:tag Key=value`, costs per tag with
 `$`), compare two resources (`space` marks, `=` compares). Released through GitHub releases and a Homebrew tap in this
 repository (`Formula/`, written by the release workflow); not on crates.io.

@@ -15,8 +15,10 @@ It knows EC2 (instances, volumes, Elastic IPs, security groups and their rules, 
 (buckets, folders, objects, versions), Lambda (functions, versions), CloudWatch Logs (log groups, streams, events, Live
 Tail), ECR (repositories, images, scan findings), SSM (parameters, documents, Run Command history), IAM (users, roles,
 policies and their documents, access keys), RDS (databases, snapshots), ECS (clusters, services, tasks, logs, ECS
-Exec), Route 53 (hosted zones, records), AWS Backup (vaults, recovery points, jobs) and Cost Explorer (costs per month,
-per service and per tag value). It shows everything with a tag across services and compares two resources side by
+Exec), EKS (clusters, node groups), DynamoDB (tables, items), SQS (queues), SNS (topics, subscriptions), load
+balancers (target groups, target health), Secrets Manager, CloudFront (distributions, invalidations), Route 53 (hosted
+zones, records), AWS Backup (vaults, recovery points, jobs) and Cost Explorer (costs per month, per service and per tag
+value). It shows everything with a tag across services and compares two resources side by
 side.
 
 ## Install
@@ -101,6 +103,13 @@ Long lists load 1000 at a time; the next page comes when you scroll to the end.
 | ECS task | logs (`l`, its own log stream), shell through ECS Exec (`s`), stop |
 | Route 53 zone, record | create a record (`n`); on a record: change it (TTL and values), delete it |
 | Backup recovery point, job | back up the same resource again now, into the same vault with the same role |
+| DynamoDB table | its items (`enter`, 50 per page with Scan); on an item: its attributes (`d`), delete it |
+| SQS queue | send a message (with a message group for FIFO queues), purge it |
+| SNS topic | its subscriptions (`enter`), publish a message; on a subscription: unsubscribe |
+| EKS cluster | node groups (`enter`), add it to your kubeconfig (`k`, runs `aws eks update-kubeconfig`); on a node group: change the desired size |
+| Load balancer | target groups (`enter`) → targets with their health (`enter`) |
+| Secrets Manager secret | show the value (`v`), copy it (`c`), change it (hidden while typed), rotate it now |
+| CloudFront distribution | invalidations (`enter`), invalidate paths (`i`) |
 
 In a log: `/` filters (a [CloudWatch filter pattern](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/FilterAndPatternSyntax.html)
 for CloudWatch, plain text for containers), `h` reads further back (30 minutes, 3 hours, a day, a week, 30 days), `G`
@@ -111,6 +120,10 @@ when its view closes.
 never on its own, and keeps the answer for 6 hours in `~/.cache/cloudeck/costs/`; `r` asks again. Amounts are
 unblended costs; the month in progress is marked "so far" and has no change against the month before. Costs per tag
 need the tag to be activated as a cost allocation tag in the Billing console.
+
+DynamoDB items are read with Scan, which uses read capacity: the list of items is read again only with `r`. SQS
+messages are not shown: receiving one hides it from the consumers and counts towards moving it to the dead-letter
+queue. Secret values, like SecureString parameters, are read only when you ask for them.
 
 Docker containers and their logs come from the instance through SSM Run Command (`AWS-RunShellScript`), read-only;
 each read shows up in the Run Command history with the comment `cloudeck: containers` or `cloudeck: logs`.

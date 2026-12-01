@@ -620,6 +620,223 @@ pub const KINDS: &[KindInfo] = &[
         paid: false,
     },
     KindInfo {
+        kind: Kind::DynamoTables,
+        service: "DynamoDB",
+        title: "Tables",
+        aliases: &["dynamodb", "ddb", "dynamo", "tables"],
+        columns: &[
+            fill("NAME"),
+            column("STATUS", 10),
+            column("ITEMS", 10),
+            column("SIZE", 9),
+            column("BILLING", 12),
+            column("CREATED", 12),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::DynamoItems,
+        service: "DynamoDB",
+        title: "Items",
+        aliases: &["items"],
+        columns: &[fill("KEY"), column("ATTRIBUTES", 10), fill("PREVIEW")],
+        top_level: false,
+        refresh_secs: None,
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::SqsQueues,
+        service: "SQS",
+        title: "Queues",
+        aliases: &["sqs", "queues", "queue"],
+        columns: &[
+            fill("NAME"),
+            column("TYPE", 8),
+            column("MESSAGES", 8),
+            column("IN FLIGHT", 9),
+            column("DELAYED", 7),
+            fill("DEAD-LETTER QUEUE"),
+            column("CREATED", 12),
+        ],
+        top_level: true,
+        refresh_secs: Some(30),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::SnsTopics,
+        service: "SNS",
+        title: "Topics",
+        aliases: &["sns", "topics", "topic"],
+        columns: &[
+            fill("NAME"),
+            column("TYPE", 8),
+            column("CONFIRMED", 9),
+            column("PENDING", 7),
+            fill("DISPLAY NAME"),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::SnsSubscriptions,
+        service: "SNS",
+        title: "Subscriptions",
+        aliases: &["subscriptions"],
+        columns: &[
+            column("PROTOCOL", 10),
+            fill("ENDPOINT"),
+            column("STATUS", 12),
+        ],
+        top_level: false,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::EksClusters,
+        service: "EKS",
+        title: "Clusters",
+        aliases: &["eks", "kubernetes", "k8s"],
+        columns: &[
+            fill("NAME"),
+            column("VERSION", 7),
+            column("STATUS", 10),
+            column("ENDPOINT", 16),
+            column("CREATED", 12),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::EksNodeGroups,
+        service: "EKS",
+        title: "Node Groups",
+        aliases: &["node-groups", "nodegroups"],
+        columns: &[
+            fill("NAME"),
+            column("STATUS", 12),
+            fill("INSTANCE TYPES"),
+            column("NODES", 12),
+            column("CAPACITY", 9),
+            column("VERSION", 7),
+        ],
+        top_level: false,
+        refresh_secs: Some(30),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::LoadBalancers,
+        service: "ELB",
+        title: "Load Balancers",
+        aliases: &["elb", "alb", "nlb", "lb", "load-balancers"],
+        columns: &[
+            fill("NAME"),
+            column("TYPE", 11),
+            column("SCHEME", 15),
+            column("STATE", 12),
+            fill("DNS NAME"),
+            column("CREATED", 12),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::TargetGroups,
+        service: "ELB",
+        title: "Target Groups",
+        aliases: &["target-groups", "tg"],
+        columns: &[
+            fill("NAME"),
+            column("PROTOCOL", 10),
+            column("TARGET TYPE", 11),
+            column("HEALTHY", 8),
+            fill("HEALTH CHECK"),
+        ],
+        top_level: false,
+        refresh_secs: Some(30),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::Targets,
+        service: "ELB",
+        title: "Targets",
+        aliases: &["targets"],
+        columns: &[
+            fill("TARGET"),
+            column("PORT", 6),
+            column("ZONE", 14),
+            column("HEALTH", 12),
+            fill("REASON"),
+        ],
+        top_level: false,
+        refresh_secs: Some(15),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::Secrets,
+        service: "Secrets Manager",
+        title: "Secrets",
+        aliases: &["secrets", "secretsmanager", "sm"],
+        columns: &[
+            fill("NAME"),
+            column("ROTATION", 8),
+            column("CHANGED", 12),
+            column("ACCESSED", 12),
+            fill("DESCRIPTION"),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::Distributions,
+        service: "CloudFront",
+        title: "Distributions",
+        aliases: &["cloudfront", "cf", "distributions"],
+        columns: &[
+            column("ID", 15),
+            fill("ALIASES"),
+            fill("DOMAIN"),
+            fill("ORIGINS"),
+            column("STATUS", 11),
+            column("ENABLED", 7),
+        ],
+        top_level: true,
+        refresh_secs: Some(60),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
+        kind: Kind::Invalidations,
+        service: "CloudFront",
+        title: "Invalidations",
+        aliases: &["invalidations"],
+        columns: &[
+            column("ID", 30),
+            column("STATUS", 11),
+            column("CREATED", 12),
+        ],
+        top_level: false,
+        refresh_secs: Some(30),
+        enter: None,
+        paid: false,
+    },
+    KindInfo {
         kind: Kind::CostMonths,
         service: "Costs",
         title: "by Month",
@@ -996,6 +1213,82 @@ pub fn raw_command(kind: Kind, scope: &Scope, item: &Item) -> Option<Vec<String>
             &item.id,
         ],
         (Kind::BackupJobs, _) => vec!["backup", "describe-backup-job", "--backup-job-id", &item.id],
+        (Kind::DynamoTables, _) => vec!["dynamodb", "describe-table", "--table-name", &item.id],
+        // the ID is the item's key in DynamoDB JSON
+        (Kind::DynamoItems, Scope::Table(table)) => vec![
+            "dynamodb",
+            "get-item",
+            "--table-name",
+            table,
+            "--key",
+            &item.id,
+        ],
+        (Kind::SqsQueues, _) => vec![
+            "sqs",
+            "get-queue-attributes",
+            "--attribute-names",
+            "All",
+            "--queue-url",
+            &item.id,
+        ],
+        (Kind::SnsTopics, _) => vec!["sns", "get-topic-attributes", "--topic-arn", &item.id],
+        // a pending subscription has no ARN yet
+        (Kind::SnsSubscriptions, _) if item.id.starts_with("arn:") => vec![
+            "sns",
+            "get-subscription-attributes",
+            "--subscription-arn",
+            &item.id,
+        ],
+        (Kind::EksClusters, _) => vec!["eks", "describe-cluster", "--name", &item.id],
+        (Kind::EksNodeGroups, Scope::EksCluster(cluster)) => vec![
+            "eks",
+            "describe-nodegroup",
+            "--cluster-name",
+            cluster,
+            "--nodegroup-name",
+            &item.id,
+        ],
+        (Kind::LoadBalancers, _) => vec![
+            "elbv2",
+            "describe-load-balancers",
+            "--load-balancer-arns",
+            &item.id,
+        ],
+        (Kind::TargetGroups, _) => vec![
+            "elbv2",
+            "describe-target-groups",
+            "--target-group-arns",
+            &item.id,
+        ],
+        (Kind::Targets, Scope::TargetGroup(group)) => {
+            // `i-0abc:80` → `Id=i-0abc,Port=80`
+            let target = match item.id.rsplit_once(':') {
+                Some((id, port)) => format!("Id={id},Port={port}"),
+                None => format!("Id={}", item.id),
+            };
+            return Some(
+                [
+                    "elbv2",
+                    "describe-target-health",
+                    "--target-group-arn",
+                    group,
+                    "--targets",
+                    &target,
+                ]
+                .map(ToOwned::to_owned)
+                .to_vec(),
+            );
+        }
+        (Kind::Secrets, _) => vec!["secretsmanager", "describe-secret", "--secret-id", &item.id],
+        (Kind::Distributions, _) => vec!["cloudfront", "get-distribution", "--id", &item.id],
+        (Kind::Invalidations, Scope::Distribution(distribution)) => vec![
+            "cloudfront",
+            "get-invalidation",
+            "--distribution-id",
+            distribution,
+            "--id",
+            &item.id,
+        ],
         (Kind::TaggedResources, _) => vec![
             "resourcegroupstaggingapi",
             "get-resources",
@@ -1281,6 +1574,82 @@ pub fn actions(kind: Kind, scope: &Scope, item: &Item) -> Vec<ActionSpec> {
         Kind::BackupRecoveryPoints | Kind::BackupJobs => {
             vec![ActionSpec::new(Action::BackupNow, "back up now", Effect::Api).risk(Risk::Change)]
         }
+        Kind::DynamoTables => vec![],
+        Kind::DynamoItems => {
+            vec![ActionSpec::new(Action::DeleteItem, "delete", Effect::Api).risk(Risk::Destructive)]
+        }
+        Kind::SqsQueues => {
+            let mut send = ActionSpec::new(Action::SendMessage, "send message", Effect::Api)
+                .risk(Risk::Change)
+                .field("Body", "", "");
+            if state == "FIFO" {
+                send = send.field("Message group", "cloudeck", "FIFO queues order per group");
+            }
+            vec![
+                send,
+                ActionSpec::new(
+                    Action::PurgeQueue,
+                    "purge: delete every message",
+                    Effect::Api,
+                )
+                .risk(Risk::Destructive),
+            ]
+        }
+        Kind::SnsTopics => vec![
+            ActionSpec::new(Action::Publish, "publish", Effect::Api)
+                .risk(Risk::Change)
+                .field("Subject", "", "optional; e-mail subscribers see it")
+                .field("Message", "", ""),
+        ],
+        Kind::SnsSubscriptions if state != "pending" => vec![
+            ActionSpec::new(Action::Unsubscribe, "unsubscribe", Effect::Api)
+                .risk(Risk::Destructive),
+        ],
+        Kind::SnsSubscriptions => vec![],
+        // changes ~/.kube/config, nothing in AWS
+        Kind::EksClusters => vec![
+            ActionSpec::new(Action::UpdateKubeconfig, "add to kubeconfig", Effect::Api).key('k'),
+        ],
+        Kind::EksNodeGroups => vec![
+            ActionSpec::new(Action::SetDesiredCount, "change desired size", Effect::Api)
+                .risk(Risk::Change)
+                .field(
+                    "Desired size",
+                    state,
+                    "between the group's minimum and maximum",
+                ),
+        ],
+        Kind::LoadBalancers | Kind::TargetGroups | Kind::Targets => vec![],
+        Kind::Secrets => {
+            let mut actions = vec![
+                ActionSpec::new(Action::ShowValue, "show value", Effect::Api).key('v'),
+                ActionSpec::new(Action::CopyValue, "copy value", Effect::Api).key('c'),
+                ActionSpec::new(Action::PutValue, "change value", Effect::Api)
+                    .risk(Risk::Change)
+                    .secret_field(
+                        "New value",
+                        "hidden while typed; becomes the current version",
+                    ),
+            ];
+            if state == "rotating" {
+                actions.push(
+                    ActionSpec::new(Action::RotateSecret, "rotate now", Effect::Api)
+                        .risk(Risk::Change),
+                );
+            }
+            actions
+        }
+        Kind::Distributions => vec![
+            ActionSpec::new(Action::CreateInvalidation, "invalidate", Effect::Api)
+                .key('i')
+                .risk(Risk::Change)
+                .field(
+                    "Paths",
+                    "/*",
+                    "separated by spaces; 1,000 paths a month are free",
+                ),
+        ],
+        Kind::Invalidations => vec![],
         Kind::CostMonths | Kind::CostServices | Kind::CostTags | Kind::CostTagValues => vec![],
         Kind::TagKeys | Kind::TagValues | Kind::TaggedResources => vec![
             ActionSpec::new(Action::Costs, "costs (Cost Explorer, 1 ¢)", Effect::View).key('$'),
@@ -1482,6 +1851,27 @@ mod tests {
             let item = Item::new("2026-11", "Nov 2026", vec![]);
             assert_eq!(raw_command(info.kind, &Scope::Region, &item), None);
         }
+    }
+
+    #[test]
+    fn secret_values_are_typed_hidden_and_rotation_needs_a_function() {
+        let secret = |state: &str| Item::new("arn", "shop/db-password", vec![]).state(state);
+        let rotating = actions(Kind::Secrets, &Scope::Region, &secret("rotating"));
+        let change = rotating
+            .iter()
+            .find(|spec| spec.action == Action::PutValue)
+            .unwrap();
+        assert!(change.fields[0].secret);
+        assert!(
+            rotating
+                .iter()
+                .any(|spec| spec.action == Action::RotateSecret)
+        );
+        let plain = actions(Kind::Secrets, &Scope::Region, &secret(""));
+        assert!(plain.iter().all(|spec| spec.action != Action::RotateSecret));
+        let queue = Item::new("url", "shop-orders.fifo", vec![]).state("FIFO");
+        let send = actions(Kind::SqsQueues, &Scope::Region, &queue);
+        assert_eq!(send[0].fields.len(), 2, "FIFO queues need a message group");
     }
 
     #[test]

@@ -75,13 +75,14 @@ impl View {
 }
 
 /// The start page in groups, each with its kinds in order.
-pub const GROUPS: [(&str, &[Kind]); 6] = [
+pub const GROUPS: [(&str, &[Kind]); 7] = [
     (
         "Compute",
         &[
             Kind::Ec2Instances,
             Kind::LambdaFunctions,
             Kind::EcsClusters,
+            Kind::EksClusters,
             Kind::EcrRepositories,
         ],
     ),
@@ -91,6 +92,7 @@ pub const GROUPS: [(&str, &[Kind]); 6] = [
             Kind::S3Buckets,
             Kind::Ec2Volumes,
             Kind::RdsInstances,
+            Kind::DynamoTables,
             Kind::BackupVaults,
             Kind::BackupJobs,
         ],
@@ -98,11 +100,14 @@ pub const GROUPS: [(&str, &[Kind]); 6] = [
     (
         "Network",
         &[
+            Kind::LoadBalancers,
+            Kind::Distributions,
+            Kind::Route53Zones,
             Kind::Ec2SecurityGroups,
             Kind::Ec2Addresses,
-            Kind::Route53Zones,
         ],
     ),
+    ("Messaging", &[Kind::SqsQueues, Kind::SnsTopics]),
     (
         "Operations",
         &[
@@ -114,7 +119,12 @@ pub const GROUPS: [(&str, &[Kind]); 6] = [
     ),
     (
         "Security",
-        &[Kind::IamUsers, Kind::IamRoles, Kind::IamPolicies],
+        &[
+            Kind::IamUsers,
+            Kind::IamRoles,
+            Kind::IamPolicies,
+            Kind::Secrets,
+        ],
     ),
     (
         "Account",

@@ -22,7 +22,8 @@ use crate::{
     profiles::{self, Profile, ProfileKind},
     resource::{Action, Cell, Details, Item, Kind, Page, Scope, Tone},
     services::{
-        backup, cell_details, costs, ec2, ecr, ecs, iam, lambda, logs, rds, route53, s3, ssm, tags,
+        backup, cell_details, cloudfront, costs, dynamodb, ec2, ecr, ecs, eks, elb, iam, lambda,
+        logs, rds, route53, s3, secrets, sns, sqs, ssm, tags,
     },
 };
 
@@ -135,6 +136,61 @@ impl AwsBackend {
 
     async fn tagging(&self, target: &Target) -> aws_sdk_resourcegroupstagging::Client {
         aws_sdk_resourcegroupstagging::Client::new(&self.config(target).await)
+    }
+
+    async fn dynamodb(&self, target: &Target) -> aws_sdk_dynamodb::Client {
+        aws_sdk_dynamodb::Client::new(&self.config(target).await)
+    }
+
+    async fn sqs(&self, target: &Target) -> aws_sdk_sqs::Client {
+        aws_sdk_sqs::Client::new(&self.config(target).await)
+    }
+
+    async fn sns(&self, target: &Target) -> aws_sdk_sns::Client {
+        aws_sdk_sns::Client::new(&self.config(target).await)
+    }
+
+    async fn eks(&self, target: &Target) -> aws_sdk_eks::Client {
+        aws_sdk_eks::Client::new(&self.config(target).await)
+    }
+
+    async fn elb(&self, target: &Target) -> aws_sdk_elasticloadbalancingv2::Client {
+        aws_sdk_elasticloadbalancingv2::Client::new(&self.config(target).await)
+    }
+
+    async fn secrets(&self, target: &Target) -> aws_sdk_secretsmanager::Client {
+        aws_sdk_secretsmanager::Client::new(&self.config(target).await)
+    }
+
+    /// CloudFront is global; its API is in us-east-1.
+    async fn cloudfront(&self, target: &Target) -> aws_sdk_cloudfront::Client {
+        aws_sdk_cloudfront::Client::new(&self.config(&target.in_region("us-east-1")).await)
+    }
+
+    /// `aws eks update-kubeconfig`: writes the cluster into `~/.kube/config`, as the AWS CLI does it.
+    async fn update_kubeconfig(
+        &self,
+        target: &Target,
+        cluster: &str,
+    ) -> Result<Outcome, BackendError> {
+        let output = tokio::process::Command::new("aws")
+            .args(["eks", "update-kubeconfig", "--name", cluster])
+            .args(["--profile", &target.profile, "--region", &target.region])
+            .env("AWS_PAGER", "")
+            .output()
+            .await
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => BackendError::Other(
+                    "the kubeconfig needs the AWS CLI v2: brew install awscli".into(),
+                ),
+                _ => BackendError::Other(format!("cannot run aws: {error}")),
+            })?;
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+        if output.status.success() {
+            Ok(Outcome::message(text(&output.stdout)))
+        } else {
+            Err(BackendError::Other(text(&output.stderr)))
+        }
     }
 
     /// Cost Explorer has a single endpoint, in us-east-1.
@@ -400,6 +456,36 @@ impl Backend for AwsBackend {
                 backup::recovery_points(&self.backup(&target).await, scope, token, &errors).await
             }
             Kind::BackupJobs => backup::jobs(&self.backup(&target).await, token, &errors).await,
+            Kind::DynamoTables => {
+                dynamodb::tables(&self.dynamodb(&target).await, token, &errors).await
+            }
+            Kind::DynamoItems => {
+                dynamodb::items(&self.dynamodb(&target).await, scope, token, &errors).await
+            }
+            Kind::SqsQueues => sqs::queues(&self.sqs(&target).await, token, &errors).await,
+            Kind::SnsTopics => sns::topics(&self.sns(&target).await, token, &errors).await,
+            Kind::SnsSubscriptions => {
+                sns::subscriptions(&self.sns(&target).await, scope, token, &errors).await
+            }
+            Kind::EksClusters => eks::clusters(&self.eks(&target).await, token, &errors).await,
+            Kind::EksNodeGroups => {
+                eks::node_groups(&self.eks(&target).await, scope, token, &errors).await
+            }
+            Kind::LoadBalancers => {
+                elb::load_balancers(&self.elb(&target).await, token, &errors).await
+            }
+            Kind::TargetGroups => {
+                elb::target_groups(&self.elb(&target).await, scope, token, &errors).await
+            }
+            Kind::Targets => elb::targets(&self.elb(&target).await, scope, &errors).await,
+            Kind::Secrets => secrets::secrets(&self.secrets(&target).await, token, &errors).await,
+            Kind::Distributions => {
+                cloudfront::distributions(&self.cloudfront(&target).await, token, &errors).await
+            }
+            Kind::Invalidations => {
+                cloudfront::invalidations(&self.cloudfront(&target).await, scope, token, &errors)
+                    .await
+            }
             Kind::TagKeys => tags::keys(&self.tagging(&target).await, token, &errors).await,
             Kind::TagValues => {
                 tags::values(&self.tagging(&target).await, scope, token, &errors).await
@@ -456,6 +542,24 @@ impl Backend for AwsBackend {
             }
             Kind::RdsInstances | Kind::RdsSnapshots => {
                 rds::describe(&self.rds(&target).await, kind, item, &errors).await
+            }
+            Kind::DynamoTables | Kind::DynamoItems => {
+                dynamodb::describe(&self.dynamodb(&target).await, kind, item, &errors).await
+            }
+            Kind::SqsQueues => sqs::describe(&self.sqs(&target).await, item, &errors).await,
+            Kind::SnsTopics | Kind::SnsSubscriptions => {
+                sns::describe(&self.sns(&target).await, kind, item, &errors).await
+            }
+            Kind::EksClusters | Kind::EksNodeGroups => {
+                eks::describe(&self.eks(&target).await, kind, scope, item, &errors).await
+            }
+            Kind::LoadBalancers | Kind::TargetGroups | Kind::Targets => {
+                elb::describe(&self.elb(&target).await, kind, item, &errors).await
+            }
+            Kind::Secrets => secrets::describe(&self.secrets(&target).await, item, &errors).await,
+            Kind::Distributions | Kind::Invalidations => {
+                cloudfront::describe(&self.cloudfront(&target).await, kind, scope, item, &errors)
+                    .await
             }
             Kind::EcsClusters | Kind::EcsServices | Kind::EcsTasks => {
                 ecs::describe(&self.ecs(&target).await, kind, scope, item, &errors).await
@@ -666,7 +770,47 @@ impl Backend for AwsBackend {
                 )
                 .await
             }
-            Kind::CostMonths
+            Kind::DynamoTables | Kind::DynamoItems => {
+                dynamodb::act(&self.dynamodb(&target).await, scope, item, action, &errors).await
+            }
+            Kind::SqsQueues => {
+                sqs::act(&self.sqs(&target).await, item, action, inputs, &errors).await
+            }
+            Kind::SnsTopics | Kind::SnsSubscriptions => {
+                sns::act(&self.sns(&target).await, item, action, inputs, &errors).await
+            }
+            Kind::EksClusters if action == Action::UpdateKubeconfig => {
+                self.update_kubeconfig(&target, &item.id).await
+            }
+            Kind::EksClusters | Kind::EksNodeGroups => {
+                eks::act(
+                    &self.eks(&target).await,
+                    kind,
+                    scope,
+                    item,
+                    action,
+                    inputs,
+                    &errors,
+                )
+                .await
+            }
+            Kind::Secrets => {
+                secrets::act(&self.secrets(&target).await, item, action, inputs, &errors).await
+            }
+            Kind::Distributions | Kind::Invalidations => {
+                cloudfront::act(
+                    &self.cloudfront(&target).await,
+                    item,
+                    action,
+                    inputs,
+                    &errors,
+                )
+                .await
+            }
+            Kind::LoadBalancers
+            | Kind::TargetGroups
+            | Kind::Targets
+            | Kind::CostMonths
             | Kind::CostServices
             | Kind::CostTags
             | Kind::CostTagValues

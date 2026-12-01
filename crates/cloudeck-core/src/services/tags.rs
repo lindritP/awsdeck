@@ -237,8 +237,37 @@ pub fn locate(arn: &str) -> Option<(Kind, Scope, String)> {
         }
         ("route53", "hostedzone") => (Kind::Route53Zones, region(), id.into()),
         ("backup", "backup-vault") => (Kind::BackupVaults, region(), id.into()),
+        ("dynamodb", "table") => (
+            Kind::DynamoTables,
+            region(),
+            id.split('/').next().unwrap_or(id).into(),
+        ),
+        // queues and topics have no type in their ARN
+        ("sqs", "") => (Kind::SqsQueues, region(), id.into()),
+        ("sns", "") => (Kind::SnsTopics, region(), id.into()),
+        ("eks", "cluster") => (Kind::EksClusters, region(), id.into()),
+        // `app/shop-alb/50dc6c495c0c9188`
+        ("elasticloadbalancing", "loadbalancer") => (
+            Kind::LoadBalancers,
+            region(),
+            id.split('/').nth(1).unwrap_or(id).into(),
+        ),
+        ("secretsmanager", "secret") => (Kind::Secrets, region(), secret_name(id).into()),
+        ("cloudfront", "distribution") => (Kind::Distributions, region(), id.into()),
         _ => return None,
     })
+}
+
+/// Secrets Manager adds a hyphen and six random characters to the name in the ARN: `shop/db-a1B2c3` → `shop/db`.
+fn secret_name(id: &str) -> &str {
+    match id.rsplit_once('-') {
+        Some((name, suffix))
+            if suffix.len() == 6 && suffix.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            name
+        }
+        _ => id,
+    }
 }
 
 #[cfg(test)]
@@ -291,13 +320,40 @@ mod tests {
                 .2,
             "backup"
         );
-        assert_eq!(at("arn:aws:sns:eu-central-1:111122223333:alerts"), None);
+        assert_eq!(
+            at("arn:aws:sns:eu-central-1:111122223333:alerts"),
+            Some((Kind::SnsTopics, Scope::Region, "alerts".into()))
+        );
+        assert_eq!(
+            at("arn:aws:elasticloadbalancing:eu-central-1:111122223333:loadbalancer/app/shop-alb/50dc6c495c0c9188")
+                .unwrap()
+                .2,
+            "shop-alb"
+        );
+        assert_eq!(
+            at("arn:aws:secretsmanager:eu-central-1:111122223333:secret:shop/db-password-a1B2c3")
+                .unwrap()
+                .2,
+            "shop/db-password"
+        );
+        assert_eq!(
+            at("arn:aws:cloudfront::111122223333:distribution/E2DEMO0000001").map(|place| place.0),
+            Some(Kind::Distributions)
+        );
+        assert_eq!(
+            at("arn:aws:kinesis:eu-central-1:111122223333:stream/events"),
+            None
+        );
     }
 
     #[test]
     fn a_resource_without_a_list_still_shows() {
-        let item = resource_item("arn:aws:sns:eu-central-1:111122223333:alerts", None, "acme");
-        assert_eq!(item.name, "alerts");
+        let item = resource_item(
+            "arn:aws:kinesis:eu-central-1:111122223333:stream/events",
+            None,
+            "acme",
+        );
+        assert_eq!(item.name, "events");
         assert_eq!(item.open, None);
         let item = resource_item(
             "arn:aws:ec2:eu-central-1:111122223333:instance/i-0abc",

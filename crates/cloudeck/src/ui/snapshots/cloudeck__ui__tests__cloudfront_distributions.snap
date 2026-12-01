@@ -1,0 +1,22 @@
+---
+source: crates/cloudeck/src/ui/tests.rs
+expression: "draw(&mut list(\"cloudfront\"))"
+---
+" ◆ cloudeck   acme-prod  ·  eu-central-1 Frankfurt  ·  1111-2222-3333                                 PROTECTED   DEMO  "
+" Services › CloudFront Distributions                                                                                    "
+"╭ Services ──────────────────────╮╭ CloudFront Distributions 2 ────────────────────────────────────────────────────────╮"
+"│   ECS Clusters               1 ││ ID               ALIASES           DOMAIN            ORIGINS           STATUS      │"
+"│   EKS Clusters               1 ││ E2DEMO0000001    shop.example.com  d1demo0000001.cl  shop-alb-1234567  Deployed    │"
+"│   ECR Repositories           3 ││ E2DEMO0000002                      d2demo0000002.cl  acme-logs-archiv  Deployed    │"
+"│ STORAGE & DATA                 ││                                                                                    │"
+"│   S3 Buckets                 3 ││                                                                                    │"
+"│   EC2 Volumes                5 ││                                                                                    │"
+"│   RDS Databases              2 ││                                                                                    │"
+"│   DynamoDB Tables            3 ││                                                                                    │"
+"│   Backup Vaults              2 ││                                                                                    │"
+"│   Backup Jobs                4 ││                                                                                    │"
+"│ NETWORK                        ││                                                                                    │"
+"│   ELB Load Balancers         2 ││                                                                                    │"
+"│ › CloudFront Distributions   2 ││                                                                                    │"
+"╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────╯"
+" enter open  d details  a actions  i invalidate  space mark  / filter  o sort  esc back                                 "

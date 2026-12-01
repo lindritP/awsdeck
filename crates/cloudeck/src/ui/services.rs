@@ -28,27 +28,38 @@ pub(super) fn split(area: Rect) -> Option<(Rect, Rect)> {
 
 pub(super) fn render(app: &mut App, services: &mut ServicesView, frame: &mut Frame, area: Rect) {
     let Some((sidebar, preview)) = split(area) else {
-        render_sidebar(app, services, None, frame, area);
+        render_sidebar(app, services, Beside::StartPage, frame, area);
         return;
     };
-    render_sidebar(app, services, None, frame, sidebar);
+    render_sidebar(app, services, Beside::StartPage, frame, sidebar);
     if let Some(row) = services.rows.get(services.selected) {
         list::preview(app, row, frame, preview);
     }
 }
 
 /// The side bar: on the start page with the selected row, beside another view with the kind open there (`current`).
+/// Where the side bar is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Beside {
+    /// On the start page: it has the keys and its selected row.
+    StartPage,
+    /// Beside another view, which has the keys; the kind that view lists, if the side bar has it.
+    View(Option<Kind>),
+}
+
 pub(super) fn render_sidebar(
     app: &mut App,
     services: &mut ServicesView,
-    current: Option<Kind>,
+    beside: Beside,
     frame: &mut Frame,
     area: Rect,
 ) {
-    let focused = current.is_none();
-    let highlighted = match current {
-        None => Some(services.selected),
-        Some(kind) => services.rows.iter().position(|row| row.kind == kind),
+    let focused = beside == Beside::StartPage;
+    let highlighted = match beside {
+        Beside::StartPage => Some(services.selected),
+        Beside::View(kind) => {
+            kind.and_then(|kind| services.rows.iter().position(|row| row.kind == kind))
+        }
     };
     let theme = app.theme;
     // the border in the accent colour where the keys go: here on the start page, else the view beside it

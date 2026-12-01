@@ -1,0 +1,22 @@
+---
+source: crates/cloudeck/src/ui/tests.rs
+expression: draw(&mut app)
+---
+" ◆ cloudeck   acme-prod  ·  eu-central-1 Frankfurt  ·  1111-2222-3333                                 PROTECTED   DEMO  "
+" Services › EKS Clusters › shop-k8s › Node Groups                                                                       "
+"╭ Services ──────────────────────╮╭ shop-k8s › Node Groups 2 ──────────────────────────────────────────────────────────╮"
+"│ COMPUTE                        ││ NAME              STATUS        INSTANCE TYPES    NODES         CAPACITY   VERSION │"
+"│   EC2 Instances              4 ││ workers           ACTIVE        t4g.large         3 (2–6)       ON_DEMAND  1.31    │"
+"│   Lambda Functions           3 ││ spot-batch        ACTIVE        m7g.large, m6g.l  0 (0–10)      SPOT       1.31    │"
+"│   ECS Clusters               1 ││                                                                                    │"
+"│ › EKS Clusters               1 ││                                                                                    │"
+"│   ECR Repositories           3 ││                                                                                    │"
+"│ STORAGE & DATA                 ││                                                                                    │"
+"│   S3 Buckets                 3 ││                                                                                    │"
+"│   EC2 Volumes                5 ││                                                                                    │"
+"│   RDS Databases              2 ││                                                                                    │"
+"│   DynamoDB Tables            3 ││                                                                                    │"
+"│   Backup Vaults              2 ││                                                                                    │"
+"│   Backup Jobs                4 ││                                                                                    │"
+"╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────╯"
+" d details  a actions  space mark  / filter  o sort  esc back                                                           "

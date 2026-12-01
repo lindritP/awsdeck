@@ -34,6 +34,13 @@ Re-planned on 2026-11-30: cloudeck is a general resource browser in the style of
 | Route 53 | Zones → records | create, change, delete records |
 | AWS Backup | Vaults → recovery points, jobs | start a backup now |
 | Cost Explorer | by service, month and tag | read only, cached |
+| DynamoDB | Tables → items | delete an item |
+| SQS | Queues | send a message, purge |
+| SNS | Topics → subscriptions | publish, unsubscribe |
+| EKS | Clusters → node groups | add to the kubeconfig, change the desired size |
+| ELB | Load balancers → target groups → targets with their health | read only |
+| Secrets Manager | Secrets | show, copy and change the value, rotate now |
+| CloudFront | Distributions → invalidations | invalidate paths |
 
 ## Architecture
 
@@ -135,6 +142,21 @@ crates/cloudeck/          the TUI
 - **No crates.io** for now (the owner's choice); `cargo install --git` works instead.
 - **The GIF** is rendered by GitHub Actions with vhs from `docs/demo.tape` and the demo data, so nothing needs to be
   installed locally.
+
+## Decisions of 1.1
+
+- **Focus**: the view that has the keys has its border in the accent colour; the side bar has it only on the start
+  page.
+- **Seven more services** (the owner's choice): DynamoDB, SQS, SNS, EKS, load balancers (ELBv2), Secrets Manager and
+  CloudFront, in the side bar groups Compute, Storage & Data, Network, a new group Messaging, and Security.
+- **What is not read on its own**: DynamoDB items come from Scan, which costs read capacity, so that list is not
+  reloaded automatically. SQS messages are not shown at all: receiving a message hides it from the consumers and
+  counts towards its dead-letter queue. Secret values are read only on `v` or `c`, like SecureString parameters.
+- **Lists with a request per row** (queue attributes, topic attributes, cluster, node group and table details, target
+  health) send those requests at the same time (`services::each`).
+- **The kubeconfig** is written by `aws eks update-kubeconfig`, so it looks exactly as the AWS CLI would write it; it
+  changes a local file, nothing in AWS, so it needs no confirmation.
+- **CloudFront** is global: its client always goes to us-east-1, like Cost Explorer.
 
 ## Testing
 

@@ -179,6 +179,10 @@ fn the_pane_with_the_keys_has_the_accent_border() {
         "the side bar beside a list"
     );
     assert_eq!(border(&mut app, 34), theme.accent, "the list");
+    // a list the side bar has no row for: no row marked, and still not the keys
+    let mut app = list("tag Project=acme-shop");
+    assert_eq!(border(&mut app, 0), theme.border);
+    assert!(!draw(&mut app).to_string().contains("› EC2"));
 }
 
 #[test]
@@ -706,4 +710,49 @@ fn a_marked_resource_and_the_comparison() {
     insta::assert_snapshot!("compare", draw_sized(&mut app, 120, 20));
     key(&mut app, KeyCode::Char('D'));
     insta::assert_snapshot!("compare_differences", draw_sized(&mut app, 120, 14));
+}
+
+#[test]
+fn sqs_queues() {
+    insta::assert_snapshot!(draw(&mut list("sqs")));
+}
+
+#[test]
+fn dynamodb_items() {
+    let mut app = list("dynamodb");
+    drill(&mut app);
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn sns_subscriptions() {
+    let mut app = list("sns");
+    drill(&mut app);
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn eks_node_groups() {
+    let mut app = list("eks");
+    drill(&mut app);
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn targets_of_a_load_balancer() {
+    let mut app = list("elb");
+    drill(&mut app);
+    key(&mut app, KeyCode::Char('j'));
+    drill(&mut app);
+    insta::assert_snapshot!(draw(&mut app));
+}
+
+#[test]
+fn secrets() {
+    insta::assert_snapshot!(draw(&mut list("secrets")));
+}
+
+#[test]
+fn cloudfront_distributions() {
+    insta::assert_snapshot!(draw(&mut list("cloudfront")));
 }
