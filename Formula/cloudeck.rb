@@ -2,28 +2,28 @@
 class Cloudeck < Formula
   desc "Terminal UI for AWS: browse and act on resources across services"
   homepage "https://github.com/lindritP/cloudeck"
-  version "1.0.0"
+  version "1.1.0"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     on_arm do
-      url "https://github.com/lindritP/cloudeck/releases/download/v1.0.0/cloudeck-1.0.0-aarch64-apple-darwin.tar.gz"
-      sha256 "f50881ddc96c00e9aee7fc7c7c873248b02cb7c5b89991e1153f8214ad061897"
+      url "https://github.com/lindritP/cloudeck/releases/download/v1.1.0/cloudeck-1.1.0-aarch64-apple-darwin.tar.gz"
+      sha256 "9550167265d1c157add586f1a0a9b82300ce4611a0327f8a779400e397a2833d"
     end
     on_intel do
-      url "https://github.com/lindritP/cloudeck/releases/download/v1.0.0/cloudeck-1.0.0-x86_64-apple-darwin.tar.gz"
-      sha256 "8262e22ed2c8bea280d2c87f6993f427602ff14e7186110ded92ece8006c82a0"
+      url "https://github.com/lindritP/cloudeck/releases/download/v1.1.0/cloudeck-1.1.0-x86_64-apple-darwin.tar.gz"
+      sha256 "13f2aa55fcb0cc633c1b034713d3c468fb2eafcbb130a98ed123135aba17abf3"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/lindritP/cloudeck/releases/download/v1.0.0/cloudeck-1.0.0-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "40fb717f194c6e553cd2b066a57d0f4dc4d4c6ee32b1d6e10f8baccee73804c5"
+      url "https://github.com/lindritP/cloudeck/releases/download/v1.1.0/cloudeck-1.1.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "1c84c203162104403d528cae9e55d1f029be0a1b495a03c002472c6a0acef298"
     end
     on_intel do
-      url "https://github.com/lindritP/cloudeck/releases/download/v1.0.0/cloudeck-1.0.0-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "dcc02e7309612c168f236928695d89a4cdd72932c8101b77a72598848d6a631f"
+      url "https://github.com/lindritP/cloudeck/releases/download/v1.1.0/cloudeck-1.1.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "897f837f5d4f58a23657eae2330a639c203e9292e63dc85d1a1749a8efd47560"
     end
   end
 
