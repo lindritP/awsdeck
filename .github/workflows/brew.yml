@@ -1,0 +1,26 @@
+name: Homebrew
+
+# Installs cloudeck the way the README says, from the formula on main. Runs after every release, or by hand.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install with Homebrew
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv 2>/dev/null || true)"
+          brew tap lindritP/cloudeck "https://github.com/$GITHUB_REPOSITORY"
+          brew trust lindritp/cloudeck
+          brew install cloudeck
+          brew test cloudeck
+          cloudeck --version

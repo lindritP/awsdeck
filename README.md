@@ -25,6 +25,7 @@ With [Homebrew](https://brew.sh) on macOS and Linux:
 
 ```sh
 brew tap lindritP/cloudeck https://github.com/lindritP/cloudeck
+brew trust lindritp/cloudeck      # Homebrew 7 and newer load formulae from other taps only once trusted
 brew install cloudeck
 ```
 

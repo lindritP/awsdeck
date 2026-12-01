@@ -126,7 +126,9 @@ crates/cloudeck/          the TUI
 ## Decisions of 1.0
 
 - **Homebrew** from this repository instead of a separate `homebrew-tap` repository (the owner's choice):
-  `brew tap lindritP/cloudeck https://github.com/lindritP/cloudeck`, then `brew install cloudeck`. The release
+  `brew tap lindritP/cloudeck https://github.com/lindritP/cloudeck`, `brew trust lindritp/cloudeck` (Homebrew 7 loads
+  formulae of other taps only once trusted, a separate tap repository would need it too), then `brew install cloudeck`.
+  The workflow "Homebrew" checks exactly that on macOS and Linux after every release. The release
   workflow writes `Formula/cloudeck.rb` with its own token, so no second repository and no personal token. The formula
   points at prebuilt archives (macOS arm64 and Intel, Linux x86_64 and arm64, built on Ubuntu 22.04 for an older
   glibc): built from source, `brew install` would compile the whole AWS SDK.

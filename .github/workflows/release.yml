@@ -126,15 +126,4 @@ jobs:
   # the way the README says to install it
   brew:
     needs: release
-    strategy:
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Install with Homebrew
-        run: |
-          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv 2>/dev/null || true)"
-          brew tap lindritP/cloudeck "https://github.com/$GITHUB_REPOSITORY"
-          brew install cloudeck
-          brew test cloudeck
-          cloudeck --version
+    uses: ./.github/workflows/brew.yml
