@@ -1,6 +1,6 @@
 ---
 source: crates/cloudeck/src/ui/tests.rs
-expression: "draw_sized(&mut app, 100, 26)"
+expression: screen
 ---
 " ◆ cloudeck   ╭ Keys ────────────────────────────────────────────────────────────────╮ECTED   DEMO  "
 " Services     │                                                                      │              "
@@ -11,7 +11,7 @@ expression: "draw_sized(&mut app, 100, 26)"
 "│   ECS Cluste│  ╚██████╗███████╗╚██████╔╝╚██████╔╝██████╔╝███████╗╚██████╗██║  ██╗  │topped       │"
 "│   ECR Reposi│   ╚═════╝╚══════╝ ╚═════╝  ╚═════╝ ╚═════╝ ╚══════╝ ╚═════╝╚═╝  ╚═╝  │unning       │"
 "│ STORAGE & DA│                                                                      │             │"
-"│   S3 Buckets│             cloudeck 0.0.1 · github.com/lindritP/cloudeck            │             │"
+"│   S3 Buckets│             cloudeck xxxxx · github.com/lindritP/cloudeck            │             │"
 "│   EC2 Volume│                                                                      │             │"
 "│   RDS Databa│ Moving around                                                        │             │"
 "│   Backup Vau│   :        jump to a list: :ec2, :sg, :s3 … (tab completes)          │             │"

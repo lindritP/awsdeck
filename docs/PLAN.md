@@ -16,7 +16,7 @@ Re-planned on 2026-11-30: cloudeck is a general resource browser in the style of
 | Paid APIs | Cost Explorer only on request and cached on disk; Live Tail with a note on its price |
 | Accounts | One profile and one region at a time; switch with `P` / `R`; SSO login from inside the tool |
 | Stack | Rust, Ratatui, the official `aws-sdk-rust`; the AWS CLI for login, shells and the raw JSON |
-| Distribution | GitHub, Homebrew tap, crates.io; MIT OR Apache-2.0; macOS and Linux |
+| Distribution | GitHub releases and a Homebrew tap in this repository; MIT OR Apache-2.0; macOS and Linux |
 
 ## Services
 
@@ -65,7 +65,7 @@ crates/cloudeck/          the TUI
 | 0.4 | Lambda, CloudWatch Logs (events, filter patterns, Live Tail), ECR, SSM (parameters, documents, Run Command history) | done |
 | 0.5 | IAM, RDS, ECS, Route 53, AWS Backup, Cost Explorer | done |
 | 0.6 | Tag views with costs per tag, compare, polish and speed | done; nothing was measured slow, so speed waits for a case |
-| 1.0 | README with GIF, Homebrew, crates.io | `brew install lindritP/tap/cloudeck` works |
+| 1.0 | README with GIF, Homebrew | `brew install cloudeck` works from the tap in this repository |
 
 ## Decisions of 0.5
 
@@ -123,6 +123,17 @@ crates/cloudeck/          the TUI
   and in `cloudeck --version`; narrower than 66 columns a two-line version takes its place. The README shows it as
   SVG (`docs/logo-dark.svg`, `docs/logo-light.svg`), drawn from the same letters.
 
+## Decisions of 1.0
+
+- **Homebrew** from this repository instead of a separate `homebrew-tap` repository (the owner's choice):
+  `brew tap lindritP/cloudeck https://github.com/lindritP/cloudeck`, then `brew install cloudeck`. The release
+  workflow writes `Formula/cloudeck.rb` with its own token, so no second repository and no personal token. The formula
+  points at prebuilt archives (macOS arm64 and Intel, Linux x86_64 and arm64, built on Ubuntu 22.04 for an older
+  glibc): built from source, `brew install` would compile the whole AWS SDK.
+- **No crates.io** for now (the owner's choice); `cargo install --git` works instead.
+- **The GIF** is rendered by GitHub Actions with vhs from `docs/demo.tape` and the demo data, so nothing needs to be
+  installed locally.
+
 ## Testing
 
 The app is a state machine (`App::update`: message in, effects out), tested without AWS or a terminal. Screens are
@@ -130,6 +141,6 @@ tested with `ratatui::backend::TestBackend` and `insta` snapshots, with fixed da
 
 ## Risks
 
-- "AWS" in the name: AWS's trademark guidelines discourage it; a rename may become necessary.
+- "AWS" in the name: resolved by the rename to cloudeck.
 - Full actions in production: protected profiles need the name typed, read-only mode blocks all changes.
 - Logs of Docker containers come through SSM Run Command: polled, not streamed, and visible in the command history.

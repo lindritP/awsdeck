@@ -403,7 +403,12 @@ fn profile_picker() {
 fn help() {
     let mut app = connected();
     keys(&mut app, "?");
-    insta::assert_snapshot!(draw_sized(&mut app, 100, 26));
+    // the same length, so the line stays centred: a new version changes nothing
+    let version = env!("CARGO_PKG_VERSION");
+    let screen = draw_sized(&mut app, 100, 26)
+        .to_string()
+        .replace(version, &"x".repeat(version.len()));
+    insta::assert_snapshot!(screen);
 }
 
 #[test]

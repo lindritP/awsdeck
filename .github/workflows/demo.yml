@@ -3,6 +3,7 @@ name: Demo GIF
 # Renders docs/demo.gif from docs/demo.tape with the demo data and commits it. Started by hand: Actions → Demo GIF.
 on: workflow_dispatch
 
+# writes docs/demo.gif to main
 permissions:
   contents: write
 
@@ -14,12 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --locked
       - run: echo "$PWD/target/release" >> "$GITHUB_PATH"
       - run: mkdir -p shots
-      - uses: charmbracelet/vhs-action@v2
+      - uses: charmbracelet/vhs-action@f6d7db07a432fcd3b06772628d36a57f96d95dcf # v2.1.1
         with:
           path: docs/demo.tape
       - uses: actions/upload-artifact@v4

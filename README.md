@@ -5,26 +5,37 @@
   </picture>
 </p>
 
-A terminal UI for AWS in the style of [k9s](https://k9scli.io): browse the resources of any account, drill down into
-them, see their details and AWS's own JSON, and act on them, with safeguards for production.
+<p align="center">A terminal UI for AWS in the style of <a href="https://k9scli.io">k9s</a>: browse the resources of
+any account, drill down into them, see their details and AWS's own JSON, and act on them, with safeguards for
+production.</p>
 
-**Status:** early development (v0.6). Working: EC2 (instances, volumes, Elastic IPs, security groups and their rules,
-Docker containers on instances), S3 (buckets, folders, objects, versions), Lambda (functions, versions), CloudWatch
-Logs (log groups, streams, events, Live Tail), ECR (repositories, images, scan findings), SSM (parameters, documents,
-Run Command history), IAM (users, roles, policies and their documents, access keys), RDS (databases, snapshots), ECS
-(clusters, services, tasks, logs, ECS Exec), Route 53 (hosted zones, records), AWS Backup (vaults, recovery points,
-jobs), Cost Explorer (costs per month, per service and per tag value), everything with a tag across services, and
-comparing two resources. Next: the 1.0 release; see [docs/PLAN.md](docs/PLAN.md).
+![cloudeck with its demo data](docs/demo.gif)
 
-## Try it
+It knows EC2 (instances, volumes, Elastic IPs, security groups and their rules, Docker containers on instances), S3
+(buckets, folders, objects, versions), Lambda (functions, versions), CloudWatch Logs (log groups, streams, events, Live
+Tail), ECR (repositories, images, scan findings), SSM (parameters, documents, Run Command history), IAM (users, roles,
+policies and their documents, access keys), RDS (databases, snapshots), ECS (clusters, services, tasks, logs, ECS
+Exec), Route 53 (hosted zones, records), AWS Backup (vaults, recovery points, jobs) and Cost Explorer (costs per month,
+per service and per tag value). It shows everything with a tag across services and compares two resources side by
+side.
 
-Needs [Rust](https://rustup.rs) 1.88 or newer.
+## Install
+
+With [Homebrew](https://brew.sh) on macOS and Linux:
 
 ```sh
-cargo run -- --demo        # made-up resources, no AWS account needed
-cargo run                  # your profiles from ~/.aws/config
-cargo run -- ec2           # straight to a list, e.g. ec2, s3, lambda, logs, iam, rds, ecs, dns, backup, costs
-cargo run -- -p prod -r eu-west-1 --read-only
+brew tap lindritP/cloudeck https://github.com/lindritP/cloudeck
+brew install cloudeck
+```
+
+Or download the archive for your system from the [releases](https://github.com/lindritP/cloudeck/releases), or build
+it with [Rust](https://rustup.rs) 1.88 or newer: `cargo install --locked --git https://github.com/lindritP/cloudeck cloudeck`.
+
+```sh
+cloudeck --demo            # made-up resources, no AWS account needed
+cloudeck                   # your profiles from ~/.aws/config
+cloudeck ec2               # straight to a list, e.g. ec2, s3, lambda, logs, iam, rds, ecs, dns, backup, costs
+cloudeck -p prod -r eu-west-1 --read-only
 ```
 
 cloudeck reads with the AWS SDK. For a few things it calls the
@@ -141,7 +152,12 @@ terminal) and `cloudeck` (the TUI). A new kind of resource starts in `catalog.rs
 it with made-up data for `--demo` and the tests. The app is a state machine: `App::update` takes a message and
 returns effects, which the runtime carries out, so it is tested without AWS or a terminal.
 
-The AWS SDK crates are large: a first build takes a few minutes, later ones are fast.
+The AWS SDK crates are large: a first build takes a few minutes, later ones are fast. `cargo run -- --demo` starts
+it with the made-up data.
+
+A release: set the version in `Cargo.toml`, commit, then tag and push it (`git tag v1.2.3 && git push origin v1.2.3`).
+The release workflow builds the archives, publishes the release and updates the Homebrew formula in `Formula/`. The
+GIF above comes from `docs/demo.tape`: Actions → Demo GIF renders and commits it.
 
 ## Licence
 

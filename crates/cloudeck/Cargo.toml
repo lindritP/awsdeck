@@ -1,6 +1,6 @@
 [package]
 name = "cloudeck"
-description = "A terminal cockpit for AWS: project dashboard plus resource browser"
+description = "A terminal UI for AWS in the style of k9s"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
